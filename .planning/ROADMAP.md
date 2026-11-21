@@ -8,7 +8,7 @@ ShpPointCap is an already-shipping, offline-first Android point/line/polygon col
 
 - [x] **Phase 1: Verification Foundation** - Prove shapefile writers and CRS/sidecar fidelity via round-trip + fuzz tests (completed 2026-11-20)
 - [x] **Phase 2: Completeness & Accuracy Verification Report** - Scan and report missing/invalid data per layer (completed 2026-11-20)
-- [ ] **Phase 3: Security & Permission Hardening** - Protect verified data (SAF grants, atomic writes, R8, caches, threads)
+- [x] **Phase 3: Security & Permission Hardening** - Protect verified data (SAF grants, atomic writes, R8, caches, threads) (completed 2026-11-20)
 - [ ] **Phase 4: Problem-Layer Healing** - Detect and repair broken legacy layers without deleting files
 - [ ] **Phase 5: GPS Quality & Data-Quality Gates** - Enforce accuracy and completeness at capture/save time
 - [ ] **Phase 6: Raster Basemap Overlay** - Offline raster basemap as bottom layer (deferred, feature-flagged)
@@ -61,11 +61,11 @@ Plans:
   3. `commitEdits` runs off the UI thread and rotation no longer destroys an unsaved editing session.
   4. Release builds enable R8 with keep rules; the `allowBackup` decision and backup rules are applied; keystore and signed APKs are removed from the repo with `.gitignore` added.
   5. Byte/bitmap caches (including `bytesCache` and the 40 MB bitmap budget) are bounded; autosave of `<= 0` disables autosave.
-**Plans**: 3 plans
+**Plans**: 3/3 plans complete
 Plans:
-- [ ] 03-01-PLAN.md — Atomic commitEdits on worker thread + atomic writes (tracer)
-- [ ] 03-02-PLAN.md — SAF grant validity + R8/backup + keystore removal
-- [ ] 03-03-PLAN.md — Bounded bytesCache + autosave coercion
+- [x] 03-01-PLAN.md — Atomic commitEdits on worker thread + atomic writes (tracer)
+- [x] 03-02-PLAN.md — SAF grant validity + R8/backup + keystore removal
+- [x] 03-03-PLAN.md — Bounded bytesCache + autosave coercion
 
 ### Phase 4: Problem-Layer Healing
 **Goal**: Broken legacy layers can be detected and repaired without deleting any files.
@@ -109,7 +109,7 @@ Plans:
 |-------|----------------|--------|-----------|
 | 1. Verification Foundation | 6/6 | Complete    | 2026-11-20 |
 | 2. Completeness & Accuracy Verification Report | 1/1 | Complete    | 2026-11-20 |
-| 3. Security & Permission Hardening | 0/TBD | Not started | - |
+| 3. Security & Permission Hardening | 3/3 | Complete    | 2026-11-20 |
 | 4. Problem-Layer Healing | 0/TBD | Not started | - |
 | 5. GPS Quality & Data-Quality Gates | 0/TBD | Not started | - |
 | 6. Raster Basemap Overlay | 0/TBD | Not started | - |

@@ -408,32 +408,32 @@ assertEquals(11, Utm.classify("EPSG:32611").utmZone)
 |---|-------|---------|---------------|
 | A1 | jqwik 1.9.3 is Java-17 compatible and clause-free | Standard Stack | LOW — cited from research/STACK.md; verify on first build |
 | A2 | Robolectric 4.13 runs with AGP 8.5.2 without toolchain bump | Standard Stack | LOW — cited from compat table |
-| A3 | Polygon Save Edits is not implemented (no `buildPolygonShp`); DI-01 polygon round-trip may be reader-only or require adding a writer | Open Questions | HIGH — affects scope; confirm with user |
+| A3 | Polygon Save Edits is not implemented (no `buildPolygonShp`); polygon writer deferred to Phase 4 (Problem-Layer Healing); Phase 1 ships reader-fidelity test only | Open Questions (RESOLVED) | LOW — scope resolved; no writer added this phase |
 | A4 | SAF atomic rename (temp+rename) is feasible across providers | DI-04 | MEDIUM — needs spike; may defer to Phase 3 |
 | A5 | On-device smoke can be automated with `ActivityScenario` + test data folder | Validation Architecture | MEDIUM — SAF grant setup in tests may require manual step |
 | A6 | Test dependency versions from research/STACK.md are current | Standard Stack | LOW — cited, not registry-verified this session |
 
-## Open Questions
+## Open Questions (RESOLVED)
 
-1. **Polygon writer missing.**
+1. **Polygon writer missing.** — RESOLVED: Defer `buildPolygonShp` (polygon writer) to Phase 4 (Problem-Layer Healing); it is not currently implemented and polygon Save Edits is not in scope for Phase 1. Phase 1 ships a read-only polygon reader-fidelity test (parse arbitrary polygon files, assert counts/geometry/finite) only. No polygon writer added this phase.
    - What we know: `ShpFormat` has `buildPointShp` and `buildPolylineShp` but no `buildPolygonShp`. SettingsActivity only creates point/line layers. Editing is point-only.
-   - What's unclear: Whether Phase 1 must add a polygon writer to satisfy DI-01 "point, line, and polygon round-trip", or whether polygon round-trip is reader-fidelity only.
-   - Recommendation: Treat polygon as reader-fidelity + fuzz (parse arbitrary polygon files, assert counts/geometry/finite) in Phase 1; if polygon Save Edits is required, scope a small `buildPolygonShp` addition as a separate plan (likely Phase 2/4). Confirm with user.
+   - What's unclear: (resolved) Phase 1 treats polygon as reader-fidelity only; writer deferred to Phase 4.
+   - Recommendation: Treat polygon as reader-fidelity + fuzz in Phase 1; scope `buildPolygonShp` in Phase 4 if polygon Save Edits becomes required.
 
-2. **SAF atomic write feasibility.**
+2. **SAF atomic write feasibility.** — RESOLVED: Spike on `gcap_test` AVD with SAF tree; if unreliable, implement for `FileMapDir` only and document SAF limitation; full atomic strategy in Phase 3 (SEC-02). Findings recorded by AtomicWriteSmokeTest.
    - What we know: `DocumentFile` rename semantics vary by provider; `File` backend supports rename.
-   - What's unclear: Whether temp+rename works on SAF tree for all providers used in field.
-   - Recommendation: Spike on `gcap_test` AVD with SAF tree; if unreliable, implement for `FileMapDir` only and document SAF limitation; full atomic strategy in Phase 3 (SEC-02).
+   - What's unclear: (resolved) Feasibility recorded by the spike; SAF limitation documented.
+   - Recommendation: Spike on `gcap_test` AVD; implement for `FileMapDir` only if SAF unreliable; full strategy in Phase 3.
 
-3. **On-device smoke data setup.**
+3. **On-device smoke data setup.** — RESOLVED: Add a small fixture folder under `app/src/androidTest/assets/` and copy to app-private storage in test setup; avoid SAF grant complexity for smoke tests.
    - What we know: Tests need a GPS_MAP folder with sample layers; `samples.dir` property points to `~/GroundCallsCapture511/Groundcalls`.
-   - What's unclear: Whether instrumented tests can self-provision a folder or need a pushed test fixture.
-   - Recommendation: Add a small fixture folder under `app/src/androidTest/assets/` and copy to app-private storage in test setup; avoid SAF grant complexity for smoke tests.
+   - What's unclear: (resolved) Instrumented tests self-provision via assets fixture.
+   - Recommendation: Add fixture folder under assets; copy to app-private storage in setup.
 
-4. **Rotation test automation.**
+4. **Rotation test automation.** — RESOLVED: Use `ActivityScenario.recreate()` plus verification; also manual checklist for field smoke.
    - What we know: `configChanges` declared; `relayout()` manual.
-   - What's unclear: Espresso/ActivityScenario rotation trigger reliability on both AVDs.
-   - Recommendation: Use `ActivityScenario.recreate()` plus `onConfigurationChanged` verification; also manual checklist for field smoke.
+   - What's unclear: (resolved) Rotation trigger via `ActivityScenario.recreate()`; manual checklist retained.
+   - Recommendation: Use `ActivityScenario.recreate()` plus `onConfigurationChanged` verification; manual checklist for field smoke.
 
 ## Environment Availability
 

@@ -153,4 +153,32 @@ class LayerVerificationTest {
         val report = LayerVerification.scan(listOf(hidden, visible))
         assertEquals(10, report.workingZone)
     }
+
+    @Test
+    fun emptyScanReturnsNullWorkingZone() {
+        val report = LayerVerification.scan(emptyList())
+        assertEquals(0, report.layerCount)
+        assertEquals(0, report.okLayers)
+        assertEquals(0, report.issueLayers)
+        assertEquals(null, report.workingZone)
+    }
+
+    @Test
+    fun cleanLayerHasZeroIssues() {
+        val coords = listOf(doubleArrayOf(500000.0, 5600000.0), doubleArrayOf(500100.0, 5600100.0))
+        val shp = ShpFormat.buildPointShp(coords)
+        val dbf = ShpFormat.buildDbfFields(listOf("Name" to 15), listOf(listOf("A"), listOf("B")))
+        val report = LayerVerification.inspectLayer("clean.shp", true, utm10Prj, shp, dbf)
+        assertTrue("expected ok but issues=${report.issues}", report.ok)
+        assertTrue("expected zero issues but ${report.issues}", report.issues.isEmpty())
+    }
+
+    @Test
+    fun blankNameIsFlagged() {
+        val coords = listOf(doubleArrayOf(500000.0, 5600000.0))
+        val shp = ShpFormat.buildPointShp(coords)
+        val dbf = ShpFormat.buildDbfFields(listOf("Name" to 15), listOf(listOf("   ")))
+        val report = LayerVerification.inspectLayer("t.shp", true, utm10Prj, shp, dbf)
+        assertTrue(report.issues.any { it.code == "name-missing" })
+    }
 }

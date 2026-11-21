@@ -26,11 +26,14 @@ ShpPointCap is an already-shipping, offline-first Android point/line/polygon col
   3. A byte-identity sentinel detects any missing or changed sidecar (`.prj`, `.cpg`, `.shx`, `.dbf`) after Save Edits.
   4. Shapefile writers pass property-based fuzz tests (empty, single, multi-part, max-length Name) without corruption or crash.
   5. An on-device smoke test on both release flavors confirms Save Edits, MOB, track recording, and rotation preserve in-memory edits.
-**Plans**: 3 plans
+**Plans**: 6 plans
 Plans:
 - [ ] 01-01-PLAN.md — Test infrastructure + first point round-trip + CRS proof (tracer)
 - [ ] 01-02-PLAN.md — jqwik fuzz + DBF round-trip + sidecar byte-identity sentinel
 - [ ] 01-03-PLAN.md — On-device smoke (Save Edits/MOB/track/rotation) + atomic write spike
+- [ ] 01-04-PLAN.md — Gap closure: real on-device smoke assertions (Save Edits/MOB/track/rotation)
+- [ ] 01-05-PLAN.md — Gap closure: SAF atomic write spike (DI-04)
+- [ ] 01-06-PLAN.md — Gap closure: polygon scope decision (SC #1 -> point+line)
 
 ### Phase 2: Completeness & Accuracy Verification Report
 **Goal**: Every layer can be scanned for missing or invalid data and reported to the user with pass/fail counts.

@@ -50,4 +50,27 @@ class ShpPointRoundTripTest {
         assertEquals(100, shp.size)
         assertTrue(ShpFormat.readShp(shp, -1e18, -1e18, 1e18, 1e18).isEmpty())
     }
+
+    @Test
+    fun pointShpSinglePoint() {
+        val coords = listOf(doubleArrayOf(42.0, 7.0))
+        val shp = ShpFormat.buildPointShp(coords)
+        val shapes = ShpFormat.readShp(shp, -1e18, -1e18, 1e18, 1e18)
+        assertEquals(1, shapes.size)
+        assertEquals(42.0, shapes[0].parts[0][0][0], 1e-9)
+        assertEquals(7.0, shapes[0].parts[0][0][1], 1e-9)
+    }
+
+    @Test
+    fun pointShpManyPoints() {
+        val coords = (0 until 1000).map { i -> doubleArrayOf(i.toDouble(), (i * 2).toDouble()) }
+        val shp = ShpFormat.buildPointShp(coords)
+        val info = ShpFormat.shpHeader(shp)
+        assertEquals(1000, info!!.recordCount)
+        val shapes = ShpFormat.readShp(shp, -1e18, -1e18, 1e18, 1e18)
+        assertEquals(1000, shapes.size)
+        assertEquals(coords.last()[0], shapes.last().parts[0][0][0], 1e-9)
+        assertEquals(coords.last()[1], shapes.last().parts[0][0][1], 1e-9)
+    }
 }
+

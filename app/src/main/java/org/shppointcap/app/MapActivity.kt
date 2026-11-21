@@ -15,6 +15,7 @@ import android.view.ViewGroup
 import android.widget.Button
 import android.widget.EditText
 import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
@@ -30,6 +31,7 @@ import org.shppointcap.app.map.LayerImport
 import org.shppointcap.app.map.LayerStyle
 import org.shppointcap.app.map.MapCanvasView
 import org.shppointcap.app.map.MapFileDir
+import org.shppointcap.app.map.LayerVerification
 import org.shppointcap.app.map.SafMapDir
 import org.shppointcap.app.map.Utm
 import java.io.File
@@ -361,6 +363,9 @@ class MapActivity : AppCompatActivity() {
         val left = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         left.addView(grid, LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+        val verifyBtn = mapBtn("Verify data", { runVerificationScan() })
+        left.addView(verifyBtn, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { setMargins(2, 4, 2, 4) })
         leftPanel = left
 
         // ---- canvas ------------------------------------------------------------
@@ -978,6 +983,52 @@ class MapActivity : AppCompatActivity() {
             skipped,
             if (haveBbox) doubleArrayOf(bx0, by0, bx1, by1) else null,
         )
+    }
+
+    private fun runVerificationScan() {
+        if (!mapStarted) { Toast.makeText(this, "Start_MAP first", Toast.LENGTH_SHORT).show(); return }
+        Thread {
+            val inputs = try {
+                val files = mapDir.listFiles().filter { it.endsWith(".shp", true) }
+                val specs = loadSpecs()
+                val match = LayerStyle.match(files, specs)
+                match.ordered.map { e ->
+                    val shpBytes = try { mapDir.readFile(e.file) } catch (ex: Exception) { null }
+                    val dbfName = listFileFor(e.file, ".dbf")
+                    val dbfBytes = dbfName?.let { try { mapDir.readFile(it) } catch (ex: Exception) { null } }
+                    val prj = prjFor(e.file)
+                    LayerVerification.LayerInput(stem(e.file), e.spec?.visible != false, prj, shpBytes, dbfBytes)
+                }
+            } catch (ex: Exception) {
+                emptyList<LayerVerification.LayerInput>()
+            }
+            val report = LayerVerification.scan(inputs)
+            runOnUiThread { showVerificationDialog(report) }
+        }.start()
+    }
+
+    private fun showVerificationDialog(report: LayerVerification.ScanReport) {
+        val sb = StringBuilder()
+        sb.append("Layers: ${report.layerCount}  OK: ${report.okLayers}  Issues: ${report.issueLayers}\n")
+        if (report.workingZone != null) sb.append("Working zone: ${report.workingZone}\n")
+        sb.append("\n")
+        for (lr in report.layers) {
+            sb.append("${if (lr.ok) "[OK]" else "[!!]"} ${lr.name} (${lr.crsKind}, zone ${lr.utmZone}, ${lr.recordCount} recs)\n")
+            if (lr.issues.isEmpty()) {
+                sb.append("  no issues\n")
+            } else {
+                for (iss in lr.issues) {
+                    sb.append("  - ${iss.code}: ${iss.message}" + if (iss.count > 1) " (x${iss.count})" else "" + "\n")
+                }
+            }
+        }
+        val tv = TextView(this).apply { text = sb.toString(); setPadding(16, 16, 16, 16) }
+        val sv = ScrollView(this).apply { addView(tv) }
+        AlertDialog.Builder(this)
+            .setTitle("Verification report")
+            .setView(sv)
+            .setPositiveButton("OK", null)
+            .show()
     }
 
     private fun fieldLabels(shpFile: String, field: String): List<String> {

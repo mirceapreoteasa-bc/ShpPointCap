@@ -7,7 +7,7 @@ ShpPointCap is an already-shipping, offline-first Android point/line/polygon col
 ## Phases
 
 - [x] **Phase 1: Verification Foundation** - Prove shapefile writers and CRS/sidecar fidelity via round-trip + fuzz tests (completed 2026-11-20)
-- [ ] **Phase 2: Completeness & Accuracy Verification Report** - Scan and report missing/invalid data per layer
+- [x] **Phase 2: Completeness & Accuracy Verification Report** - Scan and report missing/invalid data per layer (completed 2026-11-20)
 - [ ] **Phase 3: Security & Permission Hardening** - Protect verified data (SAF grants, atomic writes, R8, caches, threads)
 - [ ] **Phase 4: Problem-Layer Healing** - Detect and repair broken legacy layers without deleting files
 - [ ] **Phase 5: GPS Quality & Data-Quality Gates** - Enforce accuracy and completeness at capture/save time
@@ -45,7 +45,10 @@ Plans:
   2. The report flags layers whose coordinates fall outside the declared CRS extent.
   3. The report enforces single-UTM policy per layer and lists non-UTM layers to be skipped.
   4. The report aggregates pass/fail counts per layer and a working UTM zone derived from visible layers only.
-**Plans**: TBD
+**Plans**: 1/1 plans complete
+
+Plans:
+- [x] 02-01-PLAN.md — Pure LayerVerification rule engine + on-device scan dialog
 
 ### Phase 3: Security & Permission Hardening
 **Goal**: Verified data is protected against permission loss, partial writes, and release-build breakage.
@@ -101,7 +104,7 @@ Plans:
 | Phase | Plans Complete | Status | Completed |
 |-------|----------------|--------|-----------|
 | 1. Verification Foundation | 6/6 | Complete    | 2026-11-20 |
-| 2. Completeness & Accuracy Verification Report | 0/TBD | Not started | - |
+| 2. Completeness & Accuracy Verification Report | 1/1 | Complete    | 2026-11-20 |
 | 3. Security & Permission Hardening | 0/TBD | Not started | - |
 | 4. Problem-Layer Healing | 0/TBD | Not started | - |
 | 5. GPS Quality & Data-Quality Gates | 0/TBD | Not started | - |

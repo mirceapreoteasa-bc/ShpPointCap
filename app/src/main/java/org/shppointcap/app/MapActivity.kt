@@ -116,6 +116,7 @@ class MapActivity : AppCompatActivity() {
 
     private var mapStarted = false
     private var mapDirKey: String? = null
+    private var grantPromptShown = false
     private var editing = false
     private var addArm = false
     private var selectArm = false
@@ -286,6 +287,21 @@ class MapActivity : AppCompatActivity() {
         }
         initMapDir()
         showCrashIfAny()
+        if (!grantPromptShown && app.safTreeUri != null && !app.isGrantValid()) {
+            grantPromptShown = true
+            AlertDialog.Builder(this)
+                .setTitle("Data folder permission lost")
+                .setMessage("The saved data folder permission is no longer available. Re-pick the folder in Settings, or use internal storage.")
+                .setPositiveButton("Open Settings") { _, _ ->
+                    startActivity(Intent(this, SettingsActivity::class.java))
+                }
+                .setNegativeButton("Use internal storage") { _, _ ->
+                    app.clearDataFolder()
+                    app.clearStorageCache()
+                    initMapDir()
+                }
+                .show()
+        }
 
         val root = LinearLayout(this).apply { setPadding(4, 4, 4, 4) }
         rootLayout = root

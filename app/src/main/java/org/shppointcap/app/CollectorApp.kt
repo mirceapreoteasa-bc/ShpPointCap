@@ -4,6 +4,7 @@ import android.app.Application
 import android.content.Intent
 import android.net.Uri
 import android.util.Log
+import androidx.documentfile.provider.DocumentFile
 import java.io.File
 
 /**
@@ -219,6 +220,36 @@ class CollectorApp : Application() {
         storageCache = null
         safTreeUri = null
         prefs.edit().remove(PREF_SAF_TREE).apply()
+    }
+
+    /** Drop the cached storage backend so it is rebuilt (e.g. after a re-pick). */
+    fun clearStorageCache() {
+        storageCache = null
+    }
+
+    /**
+     * Validate the persisted SAF grant, if any. Returns false when no folder is
+     * picked. A grant that exists but is invalid is logged.
+     */
+    fun isGrantValid(): Boolean {
+        val uri = safTreeUri ?: return false
+        val grants = contentResolver.persistedUriPermissions.map { p ->
+            org.shppointcap.app.map.PersistedGrant(
+                uri = p.uri,
+                read = p.isReadPermission,
+                write = p.isWritePermission,
+            )
+        }
+        val probeExists = try {
+            DocumentFile.fromTreeUri(this, uri)?.exists() == true
+        } catch (e: Exception) {
+            false
+        }
+        val valid = org.shppointcap.app.map.GrantValidity.isGrantValid(grants, uri, probeExists)
+        if (!valid && safTreeUri != null) {
+            Log.w("CollectorApp", "SAF grant invalid or revoked for $uri")
+        }
+        return valid
     }
 
     fun storageDescription(): String = storage().describe()

@@ -4,6 +4,16 @@ import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.Test
 import java.io.ByteArrayOutputStream
 
+/**
+ * Read-only fidelity tests for polygon shapefiles.
+ *
+ * NOTE: buildPolygonShp is intentionally NOT implemented in Phase 1. Editing in
+ * v1 is point-only (commitEdits builds point shapefiles), so a polygon writer
+ * is out of Phase 1 scope and is deferred to Phase 4 (Problem-Layer Healing).
+ * This file exercises the READER only: it must never crash or allocate
+ * unbounded memory on hostile/truncated input, and must faithfully parse a
+ * well-formed polygon.
+ */
 class ShpPolygonReaderFidelityTest {
 
     private fun be(v: Int) = byteArrayOf(
@@ -74,13 +84,16 @@ class ShpPolygonReaderFidelityTest {
         assertEquals(1, info.recordCount)
         val shapes = ShpFormat.readShp(bytes, -1e18, -1e18, 1e18, 1e18)
         assertEquals(1, shapes.size)
+        assertEquals(ShpFormat.TYPE_POLYGON, shapes[0].type)
         assertEquals(1, shapes[0].parts.size)
         assertEquals(4, shapes[0].parts[0].size)
         for (pt in shapes[0].parts[0]) {
             assertTrue(pt[0].isFinite() && pt[1].isFinite())
         }
-        assertTrue(shapes[0].xmin.isFinite() && shapes[0].ymin.isFinite())
-        assertTrue(shapes[0].xmax.isFinite() && shapes[0].ymax.isFinite())
+        assertEquals(0.0, shapes[0].xmin, 1e-9)
+        assertEquals(0.0, shapes[0].ymin, 1e-9)
+        assertEquals(10.0, shapes[0].xmax, 1e-9)
+        assertEquals(10.0, shapes[0].ymax, 1e-9)
     }
 
     @Test
@@ -113,6 +126,32 @@ class ShpPolygonReaderFidelityTest {
             } catch (e: Exception) { }
             catch (e: OutOfMemoryError) { throw AssertionError("OOM from mutated file") }
             catch (e: Throwable) { throw AssertionError("mutation $it escaped as ${e.javaClass.name}: $e") }
+        }
+    }
+
+    @Test
+    fun mutatedCountFieldsNeverCrashOrOOM() {
+        val full = minimalPolygonShp()
+        // Flip only the numParts (offset 36 in record content) and numPoints (offset 40)
+        // bytes across a range of values, including huge ones, and ensure no throw/OOM.
+        val candidates = listOf(0, 1, 2, 4, -1, Int.MAX_VALUE, 50_000_000)
+        for (np in candidates) for (npt in candidates) {
+            val m = full.copyOf()
+            // record content starts at byte 108 (100 header + 8 record header)
+            val base = 100 + 8
+            // shape type at base; bbox 4 doubles = 32 bytes -> base+4+32 = base+36
+            val offParts = base + 4 + 32
+            val offPoints = offParts + 4
+            fun writeLe(off: Int, v: Int) {
+                m[off] = v.toByte(); m[off+1] = (v ushr 8).toByte()
+                m[off+2] = (v ushr 16).toByte(); m[off+3] = (v ushr 24).toByte()
+            }
+            try { writeLe(offParts, np); writeLe(offPoints, npt) } catch (e: Exception) { continue }
+            try {
+                ShpFormat.readShp(m, -1e18, -1e18, 1e18, 1e18)
+            } catch (e: Exception) { }
+            catch (e: OutOfMemoryError) { throw AssertionError("OOM from mutated counts np=$np npt=$npt") }
+            catch (e: Throwable) { throw AssertionError("mutated counts escaped as ${e.javaClass.name}: $e") }
         }
     }
 }

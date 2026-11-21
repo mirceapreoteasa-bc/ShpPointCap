@@ -424,7 +424,7 @@ class MapActivity : AppCompatActivity() {
         val s = settings.autosaveSeconds ?: return
         val tick = object : Runnable {
             override fun run() {
-                if (editing && dirty) commitEdits(quiet = true)
+                if (editing && dirty && !writeBusy) commitEdits(quiet = true)
                 autosaveTick = this
                 autosaveHandler.postDelayed(this, s * 1000L)
             }
@@ -1434,6 +1434,7 @@ class MapActivity : AppCompatActivity() {
     }
 
     private fun commitEdits(quiet: Boolean = false) {
+        if (writeBusy) return
         val pts = currentEditPoints()
         // Non-UTM editable layers persist in native coords: the canvas edits
         // in UTM metres, convert back on write (working zone).
@@ -1448,23 +1449,30 @@ class MapActivity : AppCompatActivity() {
         val shxBytes = ShpFormat.buildPointShx(coords)
         val (labelField, labelLen) = labelFieldSpec(shpFileFor(editableName))
         val dbfBytes = ShpFormat.buildDbf(ByteArray(0), pts.map { it.name }, labelField, labelLen)
-        var ok = writeMapFile("$editableName.shp", shpBytes)
-        ok = writeMapFile("$editableName.shx", shxBytes) && ok
-        ok = writeMapFile("$editableName.dbf", dbfBytes) && ok
-        if (ok) {
-            if (!prjAlreadyCorrect(editableName, UTM_MARKERS)) {
-                // Sidecars take the .shp's own case (e.g. XGV_MP.prj, not
-                // xgv_mp.prj). Android storage is case-insensitive so the two
-                // land on the same file anyway, but matching the data file keeps
-                // the folder readable on case-sensitive media (USB, desktop).
-                val auxStem = shpFileFor(editableName)?.let { stem(it) } ?: editableName
-                ShpAuxiliaryExporter.writeAuxFiles(mapAuxStorage(), auxStem)
+        val needsAuxWrite = !prjAlreadyCorrect(editableName, UTM_MARKERS)
+        runWrite("Saving edits…", silent = quiet) {
+            var ok = writeMapFile("$editableName.shp", shpBytes)
+            ok = writeMapFile("$editableName.shx", shxBytes) && ok
+            ok = writeMapFile("$editableName.dbf", dbfBytes) && ok
+            if (ok) {
+                if (needsAuxWrite) {
+                    // Sidecars take the .shp's own case (e.g. XGV_MP.prj, not
+                    // xgv_mp.prj). Android storage is case-insensitive so the two
+                    // land on the same file anyway, but matching the data file keeps
+                    // the folder readable on case-sensitive media (USB, desktop).
+                    val auxStem = shpFileFor(editableName)?.let { stem(it) } ?: editableName
+                    ShpAuxiliaryExporter.writeAuxFiles(mapAuxStorage(), auxStem)
+                }
+                runOnUiThread {
+                    if (!isDestroyed && !isFinishing) {
+                        loadEditable()
+                        dirty = false
+                    }
+                }
+                if (quiet) "" else "Saved ${pts.size} points to $editableName"
+            } else {
+                "Save failed - check folder write permission"
             }
-            loadEditable()
-            dirty = false
-            if (!quiet) Toast.makeText(this, "Saved ${pts.size} points to $editableName", Toast.LENGTH_SHORT).show()
-        } else {
-            Toast.makeText(this, "Save failed - check folder write permission", Toast.LENGTH_LONG).show()
         }
     }
 
@@ -1803,7 +1811,7 @@ class MapActivity : AppCompatActivity() {
      * made "Record track" appear to make the map die. [work] returns the toast
      * text.
      */
-    private fun runWrite(label: String, work: () -> String) {
+    private fun runWrite(label: String, silent: Boolean = false, work: () -> String) {
         if (writeBusy) {
             // Reject rather than interleave: two threads rewriting the same
             // .shp/.dbf would corrupt it. Say clearly that nothing was saved.
@@ -1822,8 +1830,12 @@ class MapActivity : AppCompatActivity() {
                 writeBusy = false
                 mapView.loadProgress = ""
                 mapView.invalidate()
-                Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
-                updateOverlays()
+                if (!isDestroyed && !isFinishing) {
+                    if (!(silent && msg.trim().isEmpty())) {
+                        Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
+                    }
+                    updateOverlays()
+                }
             }
         }.start()
     }

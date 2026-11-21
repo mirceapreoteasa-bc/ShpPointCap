@@ -124,23 +124,87 @@ class SafMapDir(private val context: Context, private val treeUri: Uri) : MapFil
         }
     } catch (e: Exception) { null }
 
-    override fun overwriteFile(name: String, bytes: ByteArray): Boolean = try {
+    override fun overwriteFile(name: String, bytes: ByteArray): Boolean {
         bytesCache.remove(name)
         val f = child(name) ?: return false
-        resolver.openOutputStream(f.uri, "wt")?.use { it.write(bytes); true } ?: false
-    } catch (e: Exception) { false }
+        val folder = mapFolder() ?: return false
+        // Best-effort atomic write: write to a temp document, validate by
+        // re-read, then rename to the target name. SAF rename is
+        // provider-dependent, so fall back to a direct overwrite + re-read
+        // validation when rename is unsupported. Temp files are cleaned up.
+        try {
+            val tempName = "$name.tmp"
+            child(tempName)?.delete()
+            val temp = folder.createFile("application/octet-stream", tempName)
+            if (temp != null) {
+                val wrote = resolver.openOutputStream(temp.uri, "wt")?.use { it.write(bytes); true } ?: false
+                if (wrote) {
+                    val readBack = resolver.openInputStream(temp.uri)?.use { it.readBytes() }
+                    if (readBack != null && readBack.contentEquals(bytes)) {
+                        var renamed = false
+                        try { renamed = temp.renameTo(name) } catch (e: Exception) { renamed = false }
+                        if (renamed) {
+                            try { if (f.uri != temp.uri) f.delete() } catch (e: Exception) { }
+                            folderChildren = null
+                            bytesCache.remove(name)
+                            try { child(tempName)?.delete() } catch (e: Exception) { }
+                            return true
+                        }
+                    }
+                }
+                try { temp.delete() } catch (e: Exception) { }
+            }
+        } catch (e: Exception) { /* fall through to direct overwrite */ }
+        // Fallback: direct overwrite + re-read validation.
+        return try {
+            bytesCache.remove(name)
+            val directOk = resolver.openOutputStream(f.uri, "wt")?.use { it.write(bytes); true } ?: false
+            if (!directOk) return false
+            val readBack = resolver.openInputStream(f.uri)?.use { it.readBytes() }
+            readBack != null && readBack.contentEquals(bytes)
+        } catch (e: Exception) { false }
+    }
 
     override fun createFile(name: String, bytes: ByteArray): Boolean {
+        // Never creates folders: the user uploads SHP_CAP with GPS_MAP
+        // (or flat .shp files) already in place. Without a layer folder
+        // there is nowhere to write — caller reports it.
+        val folder = mapFolder() ?: return false
+        if (child(name) != null) return overwriteFile(name, bytes)
+        bytesCache.remove(name)
+        // Best-effort atomic write via temp + rename (name does not exist yet,
+        // so rename is safe); fall back to direct create + re-read validation.
+        try {
+            val tempName = "$name.tmp"
+            child(tempName)?.delete()
+            val temp = folder.createFile("application/octet-stream", tempName)
+            if (temp != null) {
+                val wrote = resolver.openOutputStream(temp.uri, "wt")?.use { it.write(bytes); true } ?: false
+                if (wrote) {
+                    val readBack = resolver.openInputStream(temp.uri)?.use { it.readBytes() }
+                    if (readBack != null && readBack.contentEquals(bytes)) {
+                        var renamed = false
+                        try { renamed = temp.renameTo(name) } catch (e: Exception) { renamed = false }
+                        if (renamed) {
+                            folderChildren = null
+                            bytesCache.remove(name)
+                            try { child(tempName)?.delete() } catch (e: Exception) { }
+                            return true
+                        }
+                    }
+                }
+                try { temp.delete() } catch (e: Exception) { }
+            }
+        } catch (e: Exception) { /* fall through */ }
+        // Fallback: direct create + re-read validation.
         return try {
-            // Never creates folders: the user uploads SHP_CAP with GPS_MAP
-            // (or flat .shp files) already in place. Without a layer folder
-            // there is nowhere to write — caller reports it.
-            val folder = mapFolder() ?: return false
-            if (child(name) != null) return overwriteFile(name, bytes)
             val f = folder.createFile("application/octet-stream", name) ?: return false
             folderChildren = null
             bytesCache.remove(name)
-            resolver.openOutputStream(f.uri, "wt")?.use { it.write(bytes); true } ?: false
+            val wrote = resolver.openOutputStream(f.uri, "wt")?.use { it.write(bytes); true } ?: false
+            if (!wrote) return false
+            val readBack = resolver.openInputStream(f.uri)?.use { it.readBytes() }
+            readBack != null && readBack.contentEquals(bytes)
         } catch (e: Exception) { false }
     }
 }
@@ -172,12 +236,44 @@ class FileMapDir(private val dir: java.io.File) : MapFileDir {
             if (off == 0) null else buf.copyOf(off)
         }
 
-    override fun overwriteFile(name: String, bytes: ByteArray): Boolean =
-        try {
-            bytesCache.remove(name)
-            if (!dir.exists()) dir.mkdirs()
-            java.io.FileOutputStream(java.io.File(dir, name)).use { it.write(bytes); true }
-        } catch (e: Exception) { false }
+    override fun overwriteFile(name: String, bytes: ByteArray): Boolean {
+        bytesCache.remove(name)
+        if (!dir.exists()) dir.mkdirs()
+        val target = java.io.File(dir, name)
+        val tmp = java.io.File(dir, "$name.tmp")
+        // Atomic write: write to sibling .tmp, re-read and compare, delete
+        // target, then rename .tmp -> target. On rename failure fall back to
+        // a direct overwrite + re-read validation. Temp file always cleaned up.
+        return try {
+            tmp.writeBytes(bytes)
+            val readBack = tmp.readBytes()
+            if (!readBack.contentEquals(bytes)) { tmp.delete(); return false }
+            if (target.exists() && !target.delete()) {
+                tmp.delete()
+                return directOverwrite(target, bytes)
+            }
+            if (tmp.renameTo(target)) {
+                tmp.delete()
+                val finalRead = try { target.readBytes() } catch (e: Exception) { null }
+                if (finalRead != null && finalRead.contentEquals(bytes)) true
+                else directOverwrite(target, bytes)
+            } else {
+                tmp.delete()
+                directOverwrite(target, bytes)
+            }
+        } catch (e: Exception) {
+            tmp.delete()
+            directOverwrite(target, bytes)
+        }
+    }
 
     override fun createFile(name: String, bytes: ByteArray): Boolean = overwriteFile(name, bytes)
+
+    private fun directOverwrite(target: java.io.File, bytes: ByteArray): Boolean {
+        return try {
+            java.io.FileOutputStream(target).use { it.write(bytes) }
+            val rb = target.readBytes()
+            rb.contentEquals(bytes)
+        } catch (e: Exception) { false }
+    }
 }

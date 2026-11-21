@@ -49,4 +49,47 @@ class ShpAuxiliaryExporterTest {
         assertTrue(storage.files.containsKey("GPS_MAP/points.shp.xml"))
         assertTrue(storage.files.containsKey("GPS_MAP/points.apl"))
     }
+
+    @Test
+    fun sidecarByteIdentityOnRepeatedCrsWrite() {
+        val storage = MemStorage()
+        ShpAuxiliaryExporter.writeCrsSidecars(storage, "points")
+        val prjBefore = storage.files["GPS_MAP/points.prj"]!!.copyOf()
+        val cpgBefore = storage.files["GPS_MAP/points.cpg"]!!.copyOf()
+        ShpAuxiliaryExporter.writeCrsSidecars(storage, "points")
+        assertArrayEquals(prjBefore, storage.files["GPS_MAP/points.prj"])
+        assertArrayEquals(cpgBefore, storage.files["GPS_MAP/points.cpg"])
+    }
+
+    @Test
+    fun sidecarMissingDetected() {
+        val storage = MemStorage()
+        ShpAuxiliaryExporter.writeCrsSidecars(storage, "points")
+        storage.files.remove("GPS_MAP/points.prj")
+        val ok = ShpAuxiliaryExporter.writeCrsSidecars(storage, "points")
+        assertTrue(ok)
+        assertTrue(storage.files.containsKey("GPS_MAP/points.prj"))
+        val prj = String(storage.files["GPS_MAP/points.prj"]!!, Charsets.US_ASCII)
+        assertTrue(prj.contains("UTM_Zone_10N"))
+    }
+
+    @Test
+    fun sidecarChangedDetected() {
+        val storage = MemStorage()
+        val altered = "ALTERED".toByteArray()
+        storage.files["GPS_MAP/points.prj"] = altered
+        ShpAuxiliaryExporter.writeCrsSidecars(storage, "points")
+        assertArrayEquals(altered, storage.files["GPS_MAP/points.prj"])
+    }
+
+    @Test
+    fun fullAuxSetByteIdentity() {
+        val storage = MemStorage()
+        ShpAuxiliaryExporter.writeAuxFiles(storage, "points")
+        val snapshot = storage.files.mapValues { it.value.copyOf() }
+        ShpAuxiliaryExporter.writeAuxFiles(storage, "points")
+        for (k in snapshot.keys) {
+            assertArrayEquals(snapshot[k], storage.files[k])
+        }
+    }
 }

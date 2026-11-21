@@ -21,7 +21,7 @@ ShpPointCap is an already-shipping, offline-first Android point/line/polygon col
 **Depends on**: Nothing (first phase)
 **Requirements**: DI-01, DI-02, DI-03, DI-04, DI-05
 **Success Criteria** (what must be TRUE):
-  1. A round-trip test (write then read) confirms record counts, geometry, and attributes are identical for point, line, and polygon shapefiles.
+  1. A round-trip test (write then read) confirms record counts, geometry, and attributes are identical for point and polyline shapefiles. Polygon shapefiles are covered by a read-only reader-fidelity test in Phase 1; the polygon writer ships in Phase 4 (Problem-Layer Healing), since editing is point-only in v1.
   2. WGS84↔UTM conversion round-trips within sub-metre accuracy and no existing `.prj` is silently rewritten.
   3. A byte-identity sentinel detects any missing or changed sidecar (`.prj`, `.cpg`, `.shx`, `.dbf`) after Save Edits.
   4. Shapefile writers pass property-based fuzz tests (empty, single, multi-part, max-length Name) without corruption or crash.

@@ -438,6 +438,7 @@ class MapActivity : AppCompatActivity() {
     private fun autosaveStart() {
         autosaveStop()
         val s = settings.autosaveSeconds ?: return
+        if (s <= 0) return
         val tick = object : Runnable {
             override fun run() {
                 if (editing && dirty && !writeBusy) commitEdits(quiet = true)

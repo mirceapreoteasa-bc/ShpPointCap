@@ -26,6 +26,7 @@ import org.shppointcap.app.map.LayerImport
 import org.shppointcap.app.map.LayerStyle
 import org.shppointcap.app.map.MapCanvasView
 import org.shppointcap.app.map.MapFileDir
+import org.shppointcap.app.map.AutosaveCoerce
 import org.shppointcap.app.map.SafMapDir
 import org.shppointcap.app.map.Utm
 import java.io.File
@@ -396,7 +397,7 @@ class SettingsActivity : AppCompatActivity() {
         val hi = maxOf(zoomMin, zoomMax)
         return LayerStyle.Settings(
             workingCrs = workingCrs,
-            autosaveSeconds = autosave.toIntOrNull(),
+            autosaveSeconds = AutosaveCoerce.coerce(autosave),
             trackIntervalSeconds = trackInterval.toIntOrNull(),
             trackMinDistanceM = trackMinDist.toDoubleOrNull() ?: 5.0,
             zoomMin = lo,

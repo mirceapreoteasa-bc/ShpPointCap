@@ -61,7 +61,11 @@ Plans:
   3. `commitEdits` runs off the UI thread and rotation no longer destroys an unsaved editing session.
   4. Release builds enable R8 with keep rules; the `allowBackup` decision and backup rules are applied; keystore and signed APKs are removed from the repo with `.gitignore` added.
   5. Byte/bitmap caches (including `bytesCache` and the 40 MB bitmap budget) are bounded; autosave of `<= 0` disables autosave.
-**Plans**: TBD
+**Plans**: 3 plans
+Plans:
+- [ ] 03-01-PLAN.md — Atomic commitEdits on worker thread + atomic writes (tracer)
+- [ ] 03-02-PLAN.md — SAF grant validity + R8/backup + keystore removal
+- [ ] 03-03-PLAN.md — Bounded bytesCache + autosave coercion
 
 ### Phase 4: Problem-Layer Healing
 **Goal**: Broken legacy layers can be detected and repaired without deleting any files.

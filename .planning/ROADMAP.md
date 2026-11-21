@@ -1,0 +1,101 @@
+# Roadmap: Forest Point Collector (ShpPointCap)
+
+## Overview
+
+ShpPointCap is an already-shipping, offline-first Android point/line/polygon collector that writes user-owned ESRI shapefiles. The next milestone's core value is **no data loss and complete, accurate collected data**: verification of existing behavior and data integrity come first, and new capabilities (like raster basemap support) come only after stability is proven. This roadmap runs verification → completeness reporting → security/permission hardening → problem-layer healing → GPS/data-quality gates → raster basemap, in that order.
+
+## Phases
+
+- [ ] **Phase 1: Verification Foundation** - Prove shapefile writers and CRS/sidecar fidelity via round-trip + fuzz tests
+- [ ] **Phase 2: Completeness & Accuracy Verification Report** - Scan and report missing/invalid data per layer
+- [ ] **Phase 3: Security & Permission Hardening** - Protect verified data (SAF grants, atomic writes, R8, caches, threads)
+- [ ] **Phase 4: Problem-Layer Healing** - Detect and repair broken legacy layers without deleting files
+- [ ] **Phase 5: GPS Quality & Data-Quality Gates** - Enforce accuracy and completeness at capture/save time
+- [ ] **Phase 6: Raster Basemap Overlay** - Offline raster basemap as bottom layer (deferred, feature-flagged)
+
+## Phase Details
+
+### Phase 1: Verification Foundation
+**Goal**: Collected data survives save/load/edit cycles without loss; shapefile writers and CRS/sidecar handling are proven by tests.
+**Mode:** mvp
+**Depends on**: Nothing (first phase)
+**Requirements**: DI-01, DI-02, DI-03, DI-04, DI-05
+**Success Criteria** (what must be TRUE):
+  1. A round-trip test (write then read) confirms record counts, geometry, and attributes are identical for point, line, and polygon shapefiles.
+  2. WGS84↔UTM conversion round-trips within sub-metre accuracy and no existing `.prj` is silently rewritten.
+  3. A byte-identity sentinel detects any missing or changed sidecar (`.prj`, `.cpg`, `.shx`, `.dbf`) after Save Edits.
+  4. Shapefile writers pass property-based fuzz tests (empty, single, multi-part, max-length Name) without corruption or crash.
+  5. An on-device smoke test on both release flavors confirms Save Edits, MOB, track recording, and rotation preserve in-memory edits.
+**Plans**: TBD
+
+### Phase 2: Completeness & Accuracy Verification Report
+**Goal**: Every layer can be scanned for missing or invalid data and reported to the user with pass/fail counts.
+**Mode:** mvp
+**Depends on**: Phase 1
+**Requirements**: CA-01, CA-03, CA-04
+**Success Criteria** (what must be TRUE):
+  1. User runs a verification scan and receives a report listing missing required fields, NaN/invalid coordinates, and wrong zone per layer.
+  2. The report flags layers whose coordinates fall outside the declared CRS extent.
+  3. The report enforces single-UTM policy per layer and lists non-UTM layers to be skipped.
+  4. The report aggregates pass/fail counts per layer and a working UTM zone derived from visible layers only.
+**Plans**: TBD
+
+### Phase 3: Security & Permission Hardening
+**Goal**: Verified data is protected against permission loss, partial writes, and release-build breakage.
+**Mode:** mvp
+**Depends on**: Phase 1
+**Requirements**: SEC-01, SEC-02, SEC-03, SEC-04, SEC-05
+**Success Criteria** (what must be TRUE):
+  1. SAF grants persist or prompt re-pick; no silent fallback failures; internal-storage fallback works on Android 11+.
+  2. Save Edits uses an atomic write strategy (temp + rename where feasible) with partial-write recovery, leaving no truncated shapefile.
+  3. `commitEdits` runs off the UI thread and rotation no longer destroys an unsaved editing session.
+  4. Release builds enable R8 with keep rules; the `allowBackup` decision and backup rules are applied; keystore and signed APKs are removed from the repo with `.gitignore` added.
+  5. Byte/bitmap caches (including `bytesCache` and the 40 MB bitmap budget) are bounded; autosave of `<= 0` disables autosave.
+**Plans**: TBD
+
+### Phase 4: Problem-Layer Healing
+**Goal**: Broken legacy layers can be detected and repaired without deleting any files.
+**Mode:** mvp
+**Depends on**: Phase 2
+**Requirements**: HL-01, HL-02, HL-03, HL-04
+**Success Criteria** (what must be TRUE):
+  1. User sees a per-layer scan report of missing sidecars, unrecognized CRS, mixed-case stems, duplicate spec rows, and unreadable files.
+  2. One-tap "write sidecars if missing" creates only missing sidecars and never relabels an existing `.prj`.
+  3. Duplicate spec rows are self-healed on Save and mixed-case stems are resolved via a two-step rename.
+  4. CRS repair provides guidance only (never relabels); MULTIPOINT handling is decided and documented.
+**Plans**: TBD
+
+### Phase 5: GPS Quality & Data-Quality Gates
+**Goal**: Recorded points meet accuracy and completeness standards before they are saved.
+**Mode:** mvp
+**Depends on**: Phase 2, Phase 3
+**Requirements**: GQ-01, GQ-02, GQ-03, CA-02
+**Success Criteria** (what must be TRUE):
+  1. Recording is refused (with a toast) when GPS accuracy exceeds the configurable threshold (default `<= 10 m`).
+  2. Each recorded point stores GNSS metadata (HDOP/PDOP, fix type, satellite count) in the DBF.
+  3. Save is blocked when the required `Name` field is empty or exceeds length 15.
+  4. Export produces a SHA-256 manifest alongside deliverables.
+**Plans**: TBD
+
+### Phase 6: Raster Basemap Overlay
+**Goal**: An offline raster basemap displays as the bottom layer without memory blowup or regressions.
+**Mode:** mvp
+**Depends on**: Phase 1, Phase 2, Phase 3, Phase 4, Phase 5
+**Requirements**: RB-01, RB-02, RB-03, RB-04
+**Success Criteria** (what must be TRUE):
+  1. User can load an MBTiles archive and the raster renders as the bottom background layer.
+  2. A raster with an unclassifiable CRS is skipped with a toast (no crash).
+  3. Decoding is memory-safe (tiled, size-limited, no full decode) within the 40 MB budget.
+  4. GeoTIFF support decision is documented and implemented, or an offline conversion policy is adopted.
+**Plans**: TBD
+
+## Progress
+
+| Phase | Plans Complete | Status | Completed |
+|-------|----------------|--------|-----------|
+| 1. Verification Foundation | 0/TBD | Not started | - |
+| 2. Completeness & Accuracy Verification Report | 0/TBD | Not started | - |
+| 3. Security & Permission Hardening | 0/TBD | Not started | - |
+| 4. Problem-Layer Healing | 0/TBD | Not started | - |
+| 5. GPS Quality & Data-Quality Gates | 0/TBD | Not started | - |
+| 6. Raster Basemap Overlay | 0/TBD | Not started | - |

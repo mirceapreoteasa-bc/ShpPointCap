@@ -62,4 +62,28 @@
 
 | Requirement | Phase | Status |
 |-------------|-------|--------|
-| (filled by roadmap) | | |
+| DI-01 | Phase 1 | Pending |
+| DI-02 | Phase 1 | Pending |
+| DI-03 | Phase 1 | Pending |
+| DI-04 | Phase 1 | Pending |
+| DI-05 | Phase 1 | Pending |
+| CA-01 | Phase 2 | Pending |
+| CA-03 | Phase 2 | Pending |
+| CA-04 | Phase 2 | Pending |
+| SEC-01 | Phase 3 | Pending |
+| SEC-02 | Phase 3 | Pending |
+| SEC-03 | Phase 3 | Pending |
+| SEC-04 | Phase 3 | Pending |
+| SEC-05 | Phase 3 | Pending |
+| HL-01 | Phase 4 | Pending |
+| HL-02 | Phase 4 | Pending |
+| HL-03 | Phase 4 | Pending |
+| HL-04 | Phase 4 | Pending |
+| GQ-01 | Phase 5 | Pending |
+| GQ-02 | Phase 5 | Pending |
+| GQ-03 | Phase 5 | Pending |
+| CA-02 | Phase 5 | Pending |
+| RB-01 | Phase 6 | Pending |
+| RB-02 | Phase 6 | Pending |
+| RB-03 | Phase 6 | Pending |
+| RB-04 | Phase 6 | Pending |

@@ -1,0 +1,45 @@
+# ShpPointCap (Forest Point Collector)
+
+## Project Purpose
+Standalone Android point-collector app forked from BAF_cap (GCapAndroid). Keeps only GPS_MAP stack for collecting points into shapefiles. All forestry sampling code stripped.
+
+## Tech Stack & Entry Points
+- Kotlin/Android, Gradle (app + gcap-core modules)
+- Build: `./gradlew :app:assembleStandardRelease` or `assembleBv9800Release`
+- Tests: `./gradlew :app:testStandardDebugUnitTest`
+
+## External Data Paths
+- Shapefiles: Documents/SHP_CAP folder on device
+- GPS_MAP directory on device storage
+
+## Current Status & Solved Features
+- POINT, LINE, POLYGON shapefile reading/writing
+- SAF (Storage Access Framework) + internal storage backends
+- UTM projection (all zones 7-11 via ForestNavigator's classify())
+- Albers projection support
+- Layer styling (color, label field, label color)
+- 173 tests green, both release-signed
+- BV9800 (Android 9) and Standard (Android 8+) flavors
+
+## Recently Solved
+- Ported ForestNavigator's classify() method for all UTM zones 7-11
+- Added LayerCrs data class with kind + utmZone
+- Added utmZoneIn(), zoneFromEpsg(), centralMeridian(), utmZoneForMeridian()
+- Fixed Kotlin escape sequences (\d -> \\d)
+- Updated UtmCrsTest for zone-aware behavior
+- All tests pass (25 tests)
+
+## Build Reminder
+Whenever source code is modified to solve a bug or add a feature, remind the user if the installer/APK needs to be rebuilt and update the 'Latest Build' timestamp in AGENTS.md.
+
+## Latest Build
+- app-standard-release.apk: 2026-11-18 16:39 (12.4 MB)
+- app-bv9800-release.apk: 2026-11-18 16:39 (31.3 MB)
+
+## Build & Installer Freshness Rules
+- **Post-Edit Check:** After modifying any source code file (`.py`, `.kt`, `.java`, `.js`, `.html`, `.css`, Gradle, or config), check the modification timestamp of the newest installer/package in the project (`.apk`, `.deb`, `.AppImage`, `.whl`, or `install*.sh`).
+- **Flag Stale Builds:** If any edited source file is newer than the latest installer, warn the user immediately at the end of your response and offer to rebuild the package.
+- **Keep Only One Active Build:** When rebuilding an installer, move older builds into an `archive/` subfolder so only the newest installer stays in `dist/`, `release/`, or `build/outputs/`.
+- **Log Latest Build:** Update the status line below whenever a new installer is built or a major issue is solved:
+  - **Latest Solved Issue:** Ported ForestNavigator classify() for all UTM zones 7-11, fixed Kotlin escape sequences, updated tests
+  - **Latest Installer File & Timestamp:** app-standard-release.apk + app-bv9800-release.apk, 2026-11-18 16:39

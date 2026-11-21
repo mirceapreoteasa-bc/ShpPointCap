@@ -273,11 +273,11 @@ fun CollectorApp.isGrantValid(): Boolean {
 | A3 | No reflection entry points beyond Activities require keep rules | proguard-rules.pro | Release smoke test will reveal; add narrow rules. |
 | A4 | 64 MB bytesCache budget is safe on 3 GB phones | Pitfalls | Tune down if OOM; planner decides exact size. |
 
-## Open Questions
+## Open Questions (RESOLVED)
 
-1. **SAF rename feasibility on the target AVDs** — spike exists (`SafAtomicWriteSmokeTest`) but skips without a persisted grant. Resolution: grant a folder via Settings → Change… and run the spike; document outcome. If rename fails, Phase 3 uses direct-overwrite + re-read validation and defers full SAF atomic to Phase 4.
-2. **Exact bytesCache budget and eviction policy** — left to planner (discretion).
-3. **Whether `org.json:json:20240303` can be removed** — verify via release build; keep if needed.
+1. **SAF rename feasibility on the target AVDs** — RESOLVED: treat as unsupported-by-default; Phase 3 uses direct-overwrite + re-read validation for SAF and temp+rename+re-read for the File backend (fallback documented). Full SAF atomic rename is deferred to Phase 4 if provider support is confirmed. Spike (`SafAtomicWriteSmokeTest`) remains a manual verification step.
+2. **Exact bytesCache budget and eviction policy** — RESOLVED: 64 MB total-byte budget with LRU eviction (`BytesCache(64L * 1024 * 1024)`); never evicts the single remaining entry even if it alone exceeds budget. Tunable downward if OOM observed on 3 GB phones.
+3. **Whether `org.json:json:20240303` can be removed** — RESOLVED: keep the explicit dependency unless the R8 release build (`assembleStandardRelease`) proves the platform copy suffices; verify during Task 2 of plan 03-02 and retain the dependency if any 20240303-specific feature is used.
 
 ## Environment Availability
 

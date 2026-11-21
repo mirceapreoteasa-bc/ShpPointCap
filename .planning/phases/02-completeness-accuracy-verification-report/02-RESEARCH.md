@@ -304,7 +304,7 @@ class LayerVerificationTest {
 | A4 | Name field is the only required field | Validation Rules | If other required fields exist, report incomplete |
 | A5 | Non-UTM (OTHER) layers should be flagged in report, not silently skipped | Architecture | Phase 4 also handles healing; overlap possible |
 
-## Open Questions
+## Open Questions (RESOLVED)
 
 1. **Should the scan button replace an existing grid button or expand the grid?**
    - What we know: grid is fixed 6×4 (24 buttons).

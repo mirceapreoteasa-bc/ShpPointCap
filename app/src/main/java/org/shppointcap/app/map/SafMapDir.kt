@@ -50,7 +50,7 @@ class SafMapDir(private val context: Context, private val treeUri: Uri) : MapFil
      * wholesale on folder switch (new instance). External mid-session copies
      * need a map restart to appear.
      */
-    private val bytesCache = mutableMapOf<String, ByteArray>()
+    private val bytesCache = BytesCache(64L * 1024 * 1024)
 
     fun mapFolder(): DocumentFile? {
         if (layerResolved) return layerFolder
@@ -96,9 +96,9 @@ class SafMapDir(private val context: Context, private val treeUri: Uri) : MapFil
     } catch (e: Exception) { emptyList() }
 
     override fun readFile(name: String): ByteArray? = try {
-        bytesCache[name] ?: child(name)?.let { f ->
+        bytesCache.get(name) ?: child(name)?.let { f ->
             resolver.openInputStream(f.uri)?.use { it.readBytes() }
-        }?.also { bytesCache[name] = it }
+        }?.also { bytesCache.put(name, it) }
     } catch (e: Exception) { null }
 
     override fun readHeader(name: String, maxBytes: Int): ByteArray? = try {
@@ -210,7 +210,7 @@ class SafMapDir(private val context: Context, private val treeUri: Uri) : MapFil
 }
 
 class FileMapDir(private val dir: java.io.File) : MapFileDir {
-    private val bytesCache = mutableMapOf<String, ByteArray>()
+    private val bytesCache = BytesCache(64L * 1024 * 1024)
 
     override fun clearCaches() {
         bytesCache.clear()
@@ -220,9 +220,9 @@ class FileMapDir(private val dir: java.io.File) : MapFileDir {
         dir.listFiles()?.map { it.name }?.sorted().orEmpty()
 
     override fun readFile(name: String): ByteArray? =
-        bytesCache[name]
+        bytesCache.get(name)
             ?: java.io.File(dir, name).takeIf { it.exists() }?.readBytes()
-                ?.also { bytesCache[name] = it }
+                ?.also { bytesCache.put(name, it) }
 
     override fun readHeader(name: String, maxBytes: Int): ByteArray? =
         java.io.File(dir, name).takeIf { it.exists() }?.inputStream()?.use { input ->

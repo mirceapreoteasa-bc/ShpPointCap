@@ -1,0 +1,43 @@
+{
+  "contract": "1.0.0",
+  "flavor": "core",
+  "milestone": null,
+  "phases": [
+    {
+      "number": "1",
+      "name": "Verification Foundation",
+      "status": "pending"
+    },
+    {
+      "number": "2",
+      "name": "Completeness & Accuracy Verification Report",
+      "status": "pending"
+    },
+    {
+      "number": "3",
+      "name": "Security & Permission Hardening",
+      "status": "pending"
+    },
+    {
+      "number": "4",
+      "name": "Problem-Layer Healing",
+      "status": "pending"
+    },
+    {
+      "number": "5",
+      "name": "GPS Quality & Data-Quality Gates",
+      "status": "pending"
+    },
+    {
+      "number": "6",
+      "name": "Raster Basemap Overlay",
+      "status": "pending"
+    }
+  ],
+  "next": {
+    "command": "/gsd-progress --next",
+    "label": "Advance to the next step",
+    "reason": "Phase 1 of 6 · 17% · executing"
+  },
+  "updated_at": "2026-11-21T03:01:31.486Z"
+}

@@ -255,6 +255,8 @@ object LayerStyle {
         /** QField-style outlier rejection: a jump beyond this (metres) is
          *  discarded as a GPS glitch instead of becoming a track segment. */
         val trackMaxDistanceM: Double = 500.0,
+        /** GPS accuracy gate: refuse to record a point when accuracy exceeds this (metres). */
+        val gpsAccuracyThresholdM: Double = 10.0,
         val zoomMin: Int = 500,
         val zoomMax: Int = 400000,
         val defaultScale: Int = 10000,
@@ -291,6 +293,7 @@ object LayerStyle {
             trackIntervalSeconds = if (!o.has("trackIntervalSeconds")) 10 else optInt("trackIntervalSeconds"),
             trackMinDistanceM = if (o.isNull("trackMinDistanceM")) 5.0
             else o.optDouble("trackMinDistanceM", 5.0),
+            gpsAccuracyThresholdM = optNum(o, "gpsAccuracyThresholdM") ?: 10.0,
             zoomMin = optInt("zoomMin") ?: 500,
             zoomMax = optInt("zoomMax") ?: 400000,
             defaultScale = optInt("defaultScale") ?: 10000,
@@ -307,6 +310,7 @@ object LayerStyle {
         if (s.autosaveSeconds != null) put("autosaveSeconds", s.autosaveSeconds) else put("autosaveSeconds", JSONObject.NULL)
         if (s.trackIntervalSeconds != null) put("trackIntervalSeconds", s.trackIntervalSeconds) else put("trackIntervalSeconds", JSONObject.NULL)
         put("trackMinDistanceM", s.trackMinDistanceM)
+        put("gpsAccuracyThresholdM", s.gpsAccuracyThresholdM)
         put("zoomMin", s.zoomMin)
         put("zoomMax", s.zoomMax)
         put("defaultScale", s.defaultScale)

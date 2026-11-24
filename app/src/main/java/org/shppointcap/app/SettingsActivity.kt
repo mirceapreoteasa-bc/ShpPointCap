@@ -1,6 +1,7 @@
 package org.shppointcap.app
 
 import android.net.Uri
+import android.provider.OpenableColumns
 import android.os.Bundle
 import android.view.Gravity
 import android.view.ViewGroup
@@ -32,6 +33,7 @@ import org.shppointcap.app.map.AutosaveCoerce
 import org.shppointcap.app.map.SafMapDir
 import org.shppointcap.app.map.Utm
 import org.shppointcap.app.map.raster.RasterConfig
+import org.shppointcap.app.map.raster.RasterFormat
 import java.io.File
 
 /**
@@ -77,6 +79,16 @@ class SettingsActivity : AppCompatActivity() {
     private var rasterFileLabel: TextView? = null
     private val pickRaster = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
         if (uri == null) return@registerForActivityResult
+        val displayName = queryDisplayName(uri) ?: uri.lastPathSegment ?: ""
+        val format = RasterFormat.classify(displayName)
+        if (format == RasterFormat.GEOTIFF) {
+            Toast.makeText(this, "GeoTIFF is not supported directly. Convert to MBTiles offline and re-pick.", Toast.LENGTH_LONG).show()
+            return@registerForActivityResult
+        }
+        if (format != RasterFormat.MBTILES) {
+            Toast.makeText(this, "Unsupported raster format", Toast.LENGTH_LONG).show()
+            return@registerForActivityResult
+        }
         Thread {
             val cacheFile = File(cacheDir, "raster/basemap.mbtiles")
             cacheFile.parentFile?.mkdirs()
@@ -99,6 +111,16 @@ class SettingsActivity : AppCompatActivity() {
                 }
             }
         }.start()
+    }
+
+    private fun queryDisplayName(uri: Uri): String? {
+        return try {
+            contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+                if (c.moveToFirst()) c.getString(0) else null
+            }
+        } catch (e: Exception) {
+            null
+        }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {

@@ -280,11 +280,11 @@ object IntegrityManifest {
 | A4 | Integrity manifest covers all files in the Layers folder and is written on demand (Settings command), not automatically on every save | GQ-03 | If "on export" implies automatic, add trigger to track save |
 | A5 | `satCount` from the existing `GnssStatus.Callback` (total reported) is acceptable for "satellite count"; used-in-fix count would require iterating satellites | GQ-02 | Slight overcount vs. used-in-fix; document |
 
-## Open Questions
+## Open Questions (RESOLVED)
 
-1. **HDOP availability on target devices (BV9800/Standard):** whether `Location.getExtras()` contains `"hdop"`. Recommendation: probe on-device during UAT; store 0.0 if absent. No code change needed.
-2. **Automatic manifest regeneration:** whether to regenerate `integrity.json` after each track save. Recommendation: on-demand command only for v1; automatic regeneration can be added later.
-3. **Fix type granularity:** whether to store constellation-level detail. Recommendation: provider-level ("GPS"/"NETWORK") for v1.
+1. **HDOP availability on target devices (BV9800/Standard):** whether `Location.getExtras()` contains `"hdop"`. Recommendation: probe on-device during UAT; store 0.0 if absent. No code change needed. **RESOLVED:** capture defaults HDOP to 0.0 when extras/key absent (D-02); no fabricated value.
+2. **Automatic manifest regeneration:** whether to regenerate `integrity.json` after each track save. Recommendation: on-demand command only for v1; automatic regeneration can be added later. **RESOLVED:** on-demand "Write integrity manifest" command only (D-04); automatic regeneration deferred.
+3. **Fix type granularity:** whether to store constellation-level detail. Recommendation: provider-level ("GPS"/"NETWORK") for v1. **RESOLVED:** provider-level fix type stored (D-02); constellation-level detail deferred.
 
 ## Environment Availability
 

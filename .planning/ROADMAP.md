@@ -90,7 +90,7 @@ Plans:
 **Success Criteria** (what must be TRUE):
   1. Recording is refused (with a toast) when GPS accuracy exceeds the configurable threshold (default `<= 10 m`).
   2. Each recorded point stores GNSS metadata (HDOP/PDOP, fix type, satellite count) in the DBF.
-  3. Save is blocked when the required `Name` field is empty or exceeds length 15.
+  3. Save is blocked when the required `Name` field is empty; an over-long Name (exceeding 15 characters) produces a warning but does not block the save (per D-03).
   4. Export produces a SHA-256 manifest alongside deliverables.
 **Plans**: 2 plans
 Plans:

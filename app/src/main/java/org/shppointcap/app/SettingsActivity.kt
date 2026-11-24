@@ -31,6 +31,7 @@ import org.shppointcap.app.map.MapFileDir
 import org.shppointcap.app.map.AutosaveCoerce
 import org.shppointcap.app.map.SafMapDir
 import org.shppointcap.app.map.Utm
+import org.shppointcap.app.map.raster.RasterConfig
 import java.io.File
 
 /**
@@ -59,6 +60,11 @@ class SettingsActivity : AppCompatActivity() {
     private var trackLayer = "track"
     private var gpsAccuracyThresholdM = "10"
 
+    // Raster basemap (Phase 6)
+    private var rasterEnabledState = false
+    private var rasterFile: String? = null
+    private var rasterCrs: String? = null
+
     private val pickFolder = registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri: Uri? ->
         if (uri != null) {
             Thread {
@@ -66,6 +72,33 @@ class SettingsActivity : AppCompatActivity() {
                 runOnUiThread { recreate() }
             }.start()
         }
+    }
+
+    private var rasterFileLabel: TextView? = null
+    private val pickRaster = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
+        if (uri == null) return@registerForActivityResult
+        Thread {
+            val cacheFile = File(cacheDir, "raster/basemap.mbtiles")
+            cacheFile.parentFile?.mkdirs()
+            var ok = true
+            try {
+                contentResolver.openInputStream(uri)?.use { input ->
+                    cacheFile.outputStream().use { output -> input.copyTo(output) }
+                } ?: run { ok = false }
+            } catch (e: Exception) {
+                ok = false
+            }
+            runOnUiThread {
+                if (ok) {
+                    rasterFile = cacheFile.absolutePath
+                    rasterCrs = null
+                    rasterFileLabel?.text = rasterFile ?: "(none)"
+                    Toast.makeText(this, "Raster file copied", Toast.LENGTH_SHORT).show()
+                } else {
+                    Toast.makeText(this, "Raster copy failed", Toast.LENGTH_LONG).show()
+                }
+            }
+        }.start()
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -88,6 +121,11 @@ class SettingsActivity : AppCompatActivity() {
         mobLayer = cur.mobLayer
         trackLayer = cur.trackLayer
         gpsAccuracyThresholdM = cur.gpsAccuracyThresholdM.let { if (it == it.toLong().toDouble()) it.toLong().toString() else it.toString() }
+
+        val rasterCfg = RasterConfig.parse(projectDocText() ?: "{}")
+        rasterEnabledState = rasterCfg.enabled
+        rasterFile = rasterCfg.file
+        rasterCrs = rasterCfg.crs
 
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -226,6 +264,31 @@ class SettingsActivity : AppCompatActivity() {
             "Track line collection layer",
             "Target for recorded tracks (default track.shp).",
             layerSpinner(lineFiles, trackLayer) { trackLayer = it },
+        ))
+
+        // Raster basemap (Phase 6)
+        list.addView(settingRow(
+            "Raster basemap enabled",
+            "Show an offline MBTiles basemap under vector layers.",
+            android.widget.CheckBox(this).apply {
+                isChecked = rasterEnabledState
+                setOnCheckedChangeListener { _, v -> rasterEnabledState = v }
+            },
+        ))
+        val rasterLabel = TextView(this).apply {
+            text = rasterFile ?: "(none)"
+            textSize = 12f
+        }
+        rasterFileLabel = rasterLabel
+        list.addView(settingRow(
+            "Raster MBTiles file",
+            "Pick an .mbtiles archive (copied to app cache).",
+            rasterLabel,
+            actionButton("Pick…").apply {
+                setOnClickListener {
+                    pickRaster.launch(arrayOf("application/octet-stream", "*/*"))
+                }
+            },
         ))
 
         // Column A holds the setting rows, column B the project commands.
@@ -437,10 +500,11 @@ class SettingsActivity : AppCompatActivity() {
     /** Save the form into the active file. [stay]=true keeps the page open. */
     private fun saveFormToActive(stay: Boolean): Boolean {
         val ok = try {
-            app.writeProject(
-                app.activeProject,
-                LayerStyle.docWithSettings(projectDocText(), formSettings()),
+            val base = LayerStyle.docWithSettings(projectDocText(), formSettings())
+            val withRaster = RasterConfig.toJson(
+                RasterConfig(rasterEnabledState, rasterFile, rasterCrs), base,
             )
+            app.writeProject(app.activeProject, withRaster)
         } catch (e: Exception) {
             false
         }
@@ -472,7 +536,8 @@ class SettingsActivity : AppCompatActivity() {
             val root = org.json.JSONObject()
             root.put("layers", org.json.JSONArray(layersText ?: "[]"))
             root.put("settings", LayerStyle.settingsToJson(formSettings()))
-            app.writeProject(name, root.toString(1))
+            val withRaster = RasterConfig.toJson(RasterConfig(rasterEnabledState, rasterFile, rasterCrs), root.toString(1))
+            app.writeProject(name, withRaster)
         } catch (e: Exception) {
             false
         }
@@ -482,7 +547,8 @@ class SettingsActivity : AppCompatActivity() {
     private fun restoreDefaults(): Boolean {
         return try {
             val doc = LayerStyle.docWithSettings(projectDocText(), LayerStyle.Settings())
-            app.writeProject(app.activeProject, doc)
+            val withRaster = RasterConfig.toJson(RasterConfig(rasterEnabledState, rasterFile, rasterCrs), doc)
+            app.writeProject(app.activeProject, withRaster)
         } catch (e: Exception) {
             false
         }

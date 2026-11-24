@@ -92,7 +92,10 @@ Plans:
   2. Each recorded point stores GNSS metadata (HDOP/PDOP, fix type, satellite count) in the DBF.
   3. Save is blocked when the required `Name` field is empty or exceeds length 15.
   4. Export produces a SHA-256 manifest alongside deliverables.
-**Plans**: TBD
+**Plans**: 2 plans
+Plans:
+- [ ] 05-01-PLAN.md — Pure GPS quality primitives (GpsQuality, IntegrityManifest, typed DBF, threshold setting)
+- [ ] 05-02-PLAN.md — Wire GPS gating, GNSS metadata, required-field enforcement and integrity manifest
 
 ### Phase 6: Raster Basemap Overlay
 **Goal**: An offline raster basemap displays as the bottom layer without memory blowup or regressions.

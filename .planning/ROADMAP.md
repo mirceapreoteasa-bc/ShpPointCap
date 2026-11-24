@@ -107,7 +107,12 @@ Plans:
   2. A raster with an unclassifiable CRS is skipped with a toast (no crash).
   3. Decoding is memory-safe (tiled, size-limited, no full decode) within the 40 MB budget.
   4. GeoTIFF support decision is documented and implemented, or an offline conversion policy is adopted.
-**Plans**: TBD
+**Plans**: 3 plans
+
+Plans:
+- [ ] 06-01-PLAN.md — Pure raster primitives (MBTiles reader, CRS, Mercator, decode guard, tile cache, feature flag)
+- [ ] 06-02-PLAN.md — Canvas integration (bottom layer), Start_MAP load path, Settings picker
+- [ ] 06-03-PLAN.md — GeoTIFF policy (extension classifier + offline conversion docs)
 
 ## Progress
 

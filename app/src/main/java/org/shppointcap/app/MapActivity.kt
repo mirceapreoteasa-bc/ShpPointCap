@@ -35,6 +35,11 @@ import org.shppointcap.app.map.MapFileDir
 import org.shppointcap.app.map.LayerVerification
 import org.shppointcap.app.map.SafMapDir
 import org.shppointcap.app.map.Utm
+import org.shppointcap.app.map.raster.MbTilesReader
+import org.shppointcap.app.map.raster.RasterConfig
+import org.shppointcap.app.map.raster.RasterCrs
+import org.shppointcap.app.map.raster.RasterLayer
+import org.shppointcap.app.map.raster.TileCache
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -117,6 +122,8 @@ class MapActivity : AppCompatActivity() {
 
     private var mapStarted = false
     private var mapDirKey: String? = null
+    /** Last raster archive path processed (guards repeat skip toasts). */
+    private var loadedRasterPath: String? = null
     private var grantPromptShown = false
     private var editing = false
     private var addArm = false
@@ -1175,6 +1182,28 @@ class MapActivity : AppCompatActivity() {
                     if (stems.isNotEmpty()) app.ensureProject(stems)
                 }
                 val build = defaultLayers()
+                // Raster basemap (Phase 6): load behind the feature flag.
+                val rasterConfig = RasterConfig.parse(projectDocText() ?: "{}")
+                var rasterLayerToSet: RasterLayer? = null
+                var rasterEnabledToSet = false
+                var rasterToast: String? = null
+                if (rasterConfig.enabled && !rasterConfig.file.isNullOrBlank()) {
+                    val path = rasterConfig.file!!
+                    val reader = MbTilesReader.open(path)
+                    if (reader == null) {
+                        if (loadedRasterPath != path) rasterToast = "Raster basemap could not be opened"
+                    } else {
+                        val crs = RasterCrs.classify(reader.format, reader.metadata, null, workingZone())
+                        if (crs != RasterCrs.WEB_MERCATOR) {
+                            reader.close()
+                            if (loadedRasterPath != path) rasterToast = "Raster basemap skipped: unclassifiable CRS"
+                        } else {
+                            rasterLayerToSet = RasterLayer(reader, TileCache(20 * 1024 * 1024), reader.minZoom, reader.maxZoom, workingZone())
+                            rasterEnabledToSet = true
+                        }
+                    }
+                    loadedRasterPath = path
+                }
                 val layers = build.layers
                 // Editable CRS comes from the layer list (canvas layers not added yet).
                 val editableCrs = layers.firstOrNull { it.name.equals(editableName, true) }?.crs
@@ -1186,6 +1215,11 @@ class MapActivity : AppCompatActivity() {
                     // invalidate this apply.
                     mapLoading = false
                     if (!mapStarted || isDestroyed) return@runOnUiThread
+                    if (rasterToast != null) {
+                        Toast.makeText(this, rasterToast, Toast.LENGTH_LONG).show()
+                    }
+                    mapView.rasterLayer = rasterLayerToSet
+                    mapView.rasterEnabled = rasterEnabledToSet
                     if (build.skipped.isNotEmpty()) {
                         Toast.makeText(
                             this,
@@ -1228,6 +1262,9 @@ class MapActivity : AppCompatActivity() {
         loadSeq++
         try { mapDir.clearCaches() } catch (e: Exception) { }
         try { mapView.releaseCaches() } catch (e: Exception) { }
+        try { mapView.rasterLayer?.reader?.close() } catch (e: Exception) { }
+        mapView.rasterLayer = null
+        mapView.rasterEnabled = false
         mapView.started = false
         mapView.editing = false
         mapView.layers.clear()

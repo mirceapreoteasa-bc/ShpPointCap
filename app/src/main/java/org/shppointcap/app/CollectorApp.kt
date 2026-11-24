@@ -22,6 +22,9 @@ class CollectorApp : Application() {
     var activeProject: String = "mirshp"
         private set
 
+    /** True while MapActivity is in an edit session; healing refuses to run. */
+    @Volatile var editingActive: Boolean = false
+
     fun projectFile(): String = "$activeProject.json"
 
     fun setActiveProject(name: String) {

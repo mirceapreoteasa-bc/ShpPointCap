@@ -1183,6 +1183,7 @@ class MapActivity : AppCompatActivity() {
         mapView.layers.clear()
         mapView.selected = null
         editing = false; addArm = false; selectArm = false
+        app.editingActive = false
         addedPoints.clear(); deletedIdx.clear(); undoStack.clear(); dirty = false
         mapView.panning = false
         viewPinned = false
@@ -1441,6 +1442,7 @@ class MapActivity : AppCompatActivity() {
         }
         if (editing) { Toast.makeText(this, "Already editing", Toast.LENGTH_SHORT).show(); return }
         editing = true; addArm = false; selectArm = false
+        app.editingActive = true
         mapView.editing = true
         Toast.makeText(this, "Editing $editableName", Toast.LENGTH_SHORT).show()
     }
@@ -1484,6 +1486,7 @@ class MapActivity : AppCompatActivity() {
                     if (!isDestroyed && !isFinishing) {
                         loadEditable()
                         dirty = false
+                        app.editingActive = false
                     }
                 }
                 if (quiet) "" else "Saved ${pts.size} points to $editableName"
@@ -1539,6 +1542,7 @@ class MapActivity : AppCompatActivity() {
 
     private fun stopEditingNow() {
         editing = false; addArm = false; selectArm = false
+        app.editingActive = false
         mapView.editing = false
         Toast.makeText(this, "Editing stopped", Toast.LENGTH_SHORT).show()
     }

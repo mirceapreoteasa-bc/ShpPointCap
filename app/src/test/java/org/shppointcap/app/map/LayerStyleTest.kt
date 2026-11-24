@@ -212,6 +212,20 @@ class LayerStyleTest {
     }
 
     @Test
+    fun dedupeSpecsKeepsFirstOccurrence() {
+        val specs = listOf(
+            LayerStyle.LayerSpec("track", visible = false),
+            LayerStyle.LayerSpec("TRACK", visible = true),
+            LayerStyle.LayerSpec("roads"),
+        )
+        val out = LayerStyle.dedupeSpecs(specs)
+        assertEquals(2, out.size)
+        assertEquals("track", out[0].name)
+        assertTrue(!out[0].visible)
+        assertEquals("roads", out[1].name)
+    }
+
+    @Test
     fun duplicateSpecRowsDoNotDuplicateFiles() {
         // project.json with the same row twice (e.g. after a Remove-layer
         // write raced a Layer-settings Save): each file must still appear

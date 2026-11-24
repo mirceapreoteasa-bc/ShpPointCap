@@ -74,6 +74,16 @@ class ShpAuxiliaryExporterTest {
     }
 
     @Test
+    fun writeCrsSidecarsDoesNotOverwriteExistingCpg() {
+        val storage = MemStorage()
+        val sentinel = byteArrayOf(9, 8, 7)
+        storage.files["GPS_MAP/points.cpg"] = sentinel
+        ShpAuxiliaryExporter.writeCrsSidecars(storage, "points")
+        assertArrayEquals(sentinel, storage.files["GPS_MAP/points.cpg"])
+        assertTrue(storage.files.containsKey("GPS_MAP/points.prj"))
+    }
+
+    @Test
     fun sidecarChangedDetected() {
         val storage = MemStorage()
         val altered = "ALTERED".toByteArray()

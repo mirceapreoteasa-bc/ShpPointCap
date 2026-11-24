@@ -9,7 +9,7 @@ ShpPointCap is an already-shipping, offline-first Android point/line/polygon col
 - [x] **Phase 1: Verification Foundation** - Prove shapefile writers and CRS/sidecar fidelity via round-trip + fuzz tests (completed 2026-11-20)
 - [x] **Phase 2: Completeness & Accuracy Verification Report** - Scan and report missing/invalid data per layer (completed 2026-11-20)
 - [x] **Phase 3: Security & Permission Hardening** - Protect verified data (SAF grants, atomic writes, R8, caches, threads) (completed 2026-11-20)
-- [ ] **Phase 4: Problem-Layer Healing** - Detect and repair broken legacy layers without deleting files
+- [x] **Phase 4: Problem-Layer Healing** - Detect and repair broken legacy layers without deleting files (completed 2026-11-23)
 - [ ] **Phase 5: GPS Quality & Data-Quality Gates** - Enforce accuracy and completeness at capture/save time
 - [ ] **Phase 6: Raster Basemap Overlay** - Offline raster basemap as bottom layer (deferred, feature-flagged)
 
@@ -77,7 +77,10 @@ Plans:
   2. One-tap "write sidecars if missing" creates only missing sidecars and never relabels an existing `.prj`.
   3. Duplicate spec rows are self-healed on Save and mixed-case stems are resolved via a two-step rename.
   4. CRS repair provides guidance only (never relabels); MULTIPOINT handling is decided and documented.
-**Plans**: TBD
+**Plans**: 2/2 plans complete
+Plans:
+- [x] 04-01-PLAN.md — Problem-layer healing engine (detect + repair + dedupe)
+- [x] 04-02-PLAN.md — Heal layers command + per-issue dialog; document MULTIPOINT unsupported
 
 ### Phase 5: GPS Quality & Data-Quality Gates
 **Goal**: Recorded points meet accuracy and completeness standards before they are saved.
@@ -110,6 +113,6 @@ Plans:
 | 1. Verification Foundation | 6/6 | Complete    | 2026-11-20 |
 | 2. Completeness & Accuracy Verification Report | 1/1 | Complete    | 2026-11-20 |
 | 3. Security & Permission Hardening | 3/3 | Complete    | 2026-11-20 |
-| 4. Problem-Layer Healing | 0/TBD | Not started | - |
+| 4. Problem-Layer Healing | 2/2 | Complete    | 2026-11-23 |
 | 5. GPS Quality & Data-Quality Gates | 0/TBD | Not started | - |
 | 6. Raster Basemap Overlay | 0/TBD | Not started | - |

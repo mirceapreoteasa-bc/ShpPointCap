@@ -36,7 +36,7 @@ species math, QA) was stripped.
   3/13 → LINE, 5/15 → POLYGON (picked-file loader included).
 - Proven: `ShpReaderTypesTest` (3/3 JVM) + live emulator screenshot of a
   synthetic `TEST_POLY.shp` rendering filled at the GPS fix.
-- Known limitation: `MULTIPOINT(8/18)` shapes still parse empty; canvas pixels
+- Known limitation: `MULTIPOINT(8/18)` shapes are unsupported — convert to POINT on desktop; canvas pixels
   are not square metres (fill looks taller than wide — pre-existing for all
   layers, not polygon-specific).
 

@@ -23,6 +23,7 @@ import org.gcap.core.ShpFormat
 import org.json.JSONObject
 import org.shppointcap.app.map.FileMapDir
 import org.shppointcap.app.map.LayerImport
+import org.shppointcap.app.map.LayerHealing
 import org.shppointcap.app.map.LayerStyle
 import org.shppointcap.app.map.MapCanvasView
 import org.shppointcap.app.map.MapFileDir
@@ -41,6 +42,7 @@ class SettingsActivity : AppCompatActivity() {
 
     private lateinit var app: CollectorApp
     private lateinit var mapDir: MapFileDir
+    private var healDialog: AlertDialog? = null
 
     private var workingCrs = ""
     private var autosave = ""
@@ -128,6 +130,14 @@ class SettingsActivity : AppCompatActivity() {
             "Check every .shp for sidecars, readable header, known CRS and project match.",
             actionButton("Verify…").apply {
                 setOnClickListener { verifyLayers() }
+            },
+        ))
+
+        list.addView(settingRow(
+            "Heal layers",
+            "Detect problems and offer a confirmed fix per issue (write missing .prj/.cpg, drop duplicate rows, normalize stem case).",
+            actionButton("Heal…").apply {
+                setOnClickListener { healLayers() }
             },
         ))
 
@@ -756,4 +766,152 @@ class SettingsActivity : AppCompatActivity() {
             .setPositiveButton("OK", null)
             .show()
     }
+    // ---- heal layers ----------------------------------------------------------
+
+    private fun healLayers() {
+        if (app.editingActive) {
+            Toast.makeText(this, "Stop editing first", Toast.LENGTH_LONG).show()
+            return
+        }
+        Toast.makeText(this, "Checking layers…", Toast.LENGTH_SHORT).show()
+        Thread {
+            val fileSets = try { buildHealFileSets() } catch (e: Exception) { emptyList() }
+            val report = LayerHealing.scan(fileSets, projectDocText())
+            runOnUiThread { showHealDialog(report) }
+        }.start()
+    }
+
+    private fun buildHealFileSets(): List<LayerHealing.FileSet> {
+        val shpFiles = mapDir.listFiles().filter { it.endsWith(".shp", true) }.sorted()
+        val allNames = mapDir.listFiles()
+        return shpFiles.map { f ->
+            val stem = LayerImport.stemOf(f)
+            val present = allNames.filter { LayerImport.stemOf(it).equals(stem, true) }
+                .map { it.substringAfterLast('.').lowercase() }.toSet()
+            val header = mapDir.readHeader(f, 100)
+            val prjName = allNames.firstOrNull {
+                LayerImport.stemOf(it).equals(stem, true) && it.endsWith(".prj", true)
+            }
+            val prjText = prjName?.let { mapDir.readFile(it)?.toString(Charsets.US_ASCII) }
+            LayerHealing.FileSet(f, present, header, prjText)
+        }
+    }
+
+    private fun showHealDialog(report: LayerHealing.Report) {
+        val scroll = ScrollView(this)
+        val container = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(24, 16, 24, 16) }
+        var any = false
+        for (lh in report.layers) {
+            if (lh.issues.isEmpty()) continue
+            any = true
+            val hdr = TextView(this).apply { text = lh.name; textSize = 14f; setPadding(0, 12, 0, 4) }
+            container.addView(hdr)
+            for (iss in lh.issues) {
+                val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, 4, 0, 4) }
+                val tv = TextView(this).apply { text = "• ${iss.message} (${iss.code})"; textSize = 12f; layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f) }
+                row.addView(tv)
+                if (iss.fixable && iss.fix != null) {
+                    val fixBtn = Button(this).apply { text = "Fix"; textSize = 11f }
+                    fixBtn.setOnClickListener {
+                        confirmFix(iss) { ok ->
+                            if (ok) {
+                                Toast.makeText(this, "Fixed", Toast.LENGTH_SHORT).show()
+                                healDialog?.dismiss()
+                                healDialog = null
+                                healLayers()
+                            } else {
+                                Toast.makeText(this, "Fix failed", Toast.LENGTH_SHORT).show()
+                            }
+                        }
+                    }
+                    row.addView(fixBtn)
+                }
+                container.addView(row)
+            }
+        }
+        for (iss in report.projectIssues) {
+            any = true
+            val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, 4, 0, 4) }
+            val tv = TextView(this).apply { text = "• ${iss.message} (${iss.code})"; textSize = 12f; layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f) }
+            row.addView(tv)
+            if (iss.fixable && iss.fix != null) {
+                val fixBtn = Button(this).apply { text = "Fix"; textSize = 11f }
+                fixBtn.setOnClickListener {
+                    confirmFix(iss) { ok ->
+                        if (ok) {
+                            Toast.makeText(this, "Fixed", Toast.LENGTH_SHORT).show()
+                            healDialog?.dismiss()
+                            healDialog = null
+                            healLayers()
+                        } else {
+                            Toast.makeText(this, "Fix failed", Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                }
+                row.addView(fixBtn)
+            }
+            container.addView(row)
+        }
+        if (!any) {
+            container.addView(TextView(this).apply { text = "No issues found."; textSize = 13f })
+        }
+        scroll.addView(container)
+        healDialog = AlertDialog.Builder(this)
+            .setTitle("Heal layers")
+            .setView(scroll)
+            .setPositiveButton("Close", null)
+            .show()
+    }
+
+    private fun confirmFix(issue: LayerHealing.Issue, onDone: (Boolean) -> Unit) {
+        AlertDialog.Builder(this)
+            .setTitle("Confirm fix")
+            .setMessage("Apply fix: ${issue.code} (${issue.target ?: ""})?")
+            .setPositiveButton("Fix") { _, _ ->
+                Thread {
+                    val ok = applyFix(issue)
+                    runOnUiThread { onDone(ok) }
+                }.start()
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun applyFix(issue: LayerHealing.Issue): Boolean {
+        return when (issue.fix) {
+            LayerHealing.FixKind.WRITE_SIDECARS -> {
+                val stem = issue.target ?: return false
+                ShpAuxiliaryExporter.writeCrsSidecars(mapAuxStorage(), stem)
+            }
+            LayerHealing.FixKind.DEDUPE_ROWS -> {
+                try {
+                    val text = projectDocText() ?: "{}"
+                    val specs = LayerStyle.parseProject(text)
+                    val deduped = LayerStyle.dedupeSpecs(specs)
+                    val newText = LayerStyle.docWithLayers(text, deduped)
+                    app.writeProject(app.activeProject, newText)
+                } catch (e: Exception) { false }
+            }
+            LayerHealing.FixKind.NORMALIZE_STEM_CASE -> {
+                val stem = issue.target ?: return false
+                normalizeStemCase(stem)
+            }
+            else -> false
+        }
+    }
+
+    private fun normalizeStemCase(stem: String): Boolean {
+        val targets = mapDir.listFiles().filter { LayerImport.stemOf(it).equals(stem, true) }
+        val lower = stem.lowercase()
+        // conflict guard
+        if (targets.any { LayerImport.stemOf(it) == lower && LayerImport.stemOf(it) != stem }) return false
+        for (name in targets) {
+            val ext = name.substringAfterLast('.')
+            val tmp = "$lower.$ext.__tmp__"
+            if (!mapDir.renameFile(name, tmp)) return false
+            if (!mapDir.renameFile(tmp, "$lower.$ext")) return false
+        }
+        return true
+    }
+
 }

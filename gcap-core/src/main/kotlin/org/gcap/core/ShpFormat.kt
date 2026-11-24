@@ -439,20 +439,22 @@ object ShpFormat {
     }
 
     /**
-     * dBASE table with several text (C) fields, for new-layer templates.
-     * Same layout as [buildDbf] (4-byte record count, 32-byte descriptors):
-     * [fields] are (name, length) pairs, [rows] are value lists (short rows
-     * are space-padded, long rows truncated to the field count).
+     * dBASE table with typed fields (N numeric, C character, etc.).
+     * [fields] are [DbfField] descriptors; [rows] are value lists (short rows
+     * are space-padded, long rows truncated to the field count). Numeric
+     * (N/F) values are right-justified with fixed decimals; text values are
+     * left-justified and space-padded.
      */
+    @JvmName("buildDbfFieldsTyped")
     fun buildDbfFields(
-        fields: List<Pair<String, Int>>,
+        fields: List<DbfField>,
         rows: List<List<String>>,
     ): ByteArray {
         require(fields.isNotEmpty() && fields.size <= 255)
-        require(fields.all { it.second in 1..254 })
+        require(fields.all { it.len in 1..254 })
         val out = ByteArrayOutputStream()
         val numRecords = rows.size
-        val recordLen = 1 + fields.sumOf { it.second }
+        val recordLen = 1 + fields.sumOf { it.len }
         val headerLen = 32 + 32 * fields.size + 1
 
         out.write(3)
@@ -465,15 +467,15 @@ object ShpFormat {
         out.write(writeIntLe16(recordLen))
         out.write(ByteArray(20))
 
-        for ((fieldName, fieldLen) in fields) {
-            val cleanField = fieldName.uppercase().filter { it.code in 32..126 }.take(10)
+        for (f in fields) {
+            val cleanField = f.name.uppercase().filter { it.code in 32..126 }.take(10)
             val rawName = cleanField.toByteArray(Charsets.US_ASCII)
             val fNamePadded = ByteArray(11) { i -> if (i < rawName.size) rawName[i] else 0 }
             out.write(fNamePadded)
-            out.write('C'.code)
+            out.write(f.type.code)
             out.write(ByteArray(4))
-            out.write(fieldLen)
-            out.write(0)
+            out.write(f.len)
+            out.write(f.decimals)
             out.write(ByteArray(14))
         }
         out.write(0x0D)
@@ -481,14 +483,34 @@ object ShpFormat {
         for (row in rows) {
             out.write(0x20)
             for (i in fields.indices) {
-                val len = fields[i].second
+                val field = fields[i]
+                val len = field.len
                 val value = row.getOrNull(i).orEmpty()
-                val clean = value.map { if (it.code in 32..126) it else '?' }.joinToString("").padEnd(len, ' ').take(len)
-                out.write(clean.toByteArray(Charsets.US_ASCII))
+                if (field.type == 'N' || field.type == 'F') {
+                    val num = value.trim().toDoubleOrNull() ?: 0.0
+                    val formatted = String.format(java.util.Locale.US, "%${len}.${field.decimals}f", num)
+                    val s = if (formatted.length > len) formatted.takeLast(len) else formatted.padStart(len, ' ')
+                    out.write(s.toByteArray(Charsets.US_ASCII))
+                } else {
+                    val clean = value.map { if (it.code in 32..126) it else '?' }.joinToString("").padEnd(len, ' ').take(len)
+                    out.write(clean.toByteArray(Charsets.US_ASCII))
+                }
             }
         }
         out.write(0x1A)
         return out.toByteArray()
+    }
+
+    /**
+     * Convenience overload: text (C) fields described as (name, length) pairs.
+     * Delegates to the typed overload.
+     */
+    fun buildDbfFields(
+        fields: List<Pair<String, Int>>,
+        rows: List<List<String>>,
+    ): ByteArray {
+        val typed = fields.map { (name, len) -> DbfField(name, 'C', len, 0) }
+        return buildDbfFields(typed, rows)
     }
 
     private fun readIntBe(b: ByteArray, o: Int): Int {

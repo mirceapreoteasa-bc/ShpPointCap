@@ -19,6 +19,8 @@ interface MapFileDir {
     fun overwriteFile(name: String, bytes: ByteArray): Boolean
     /** Create a new file (used for the first save of the POINTS layer). */
     fun createFile(name: String, bytes: ByteArray): Boolean
+    /** Rename a file within the folder (case normalization / conflict guard). */
+    fun renameFile(oldName: String, newName: String): Boolean
     /** Drop cached listing + bytes (Close_MAP frees tens of MB on small phones). */
     fun clearCaches()
 }
@@ -207,6 +209,21 @@ class SafMapDir(private val context: Context, private val treeUri: Uri) : MapFil
             readBack != null && readBack.contentEquals(bytes)
         } catch (e: Exception) { false }
     }
+
+    override fun renameFile(oldName: String, newName: String): Boolean {
+        return try {
+            val oldDoc = child(oldName) ?: return false
+            // conflict guard: target already exists
+            if (child(newName) != null) return false
+            val ok = try { oldDoc.renameTo(newName) } catch (e: Exception) { false }
+            if (ok) {
+                folderChildren = null
+                bytesCache.remove(oldName)
+                bytesCache.remove(newName)
+            }
+            ok
+        } catch (e: Exception) { false }
+    }
 }
 
 class FileMapDir(private val dir: java.io.File) : MapFileDir {
@@ -268,6 +285,19 @@ class FileMapDir(private val dir: java.io.File) : MapFileDir {
     }
 
     override fun createFile(name: String, bytes: ByteArray): Boolean = overwriteFile(name, bytes)
+
+    override fun renameFile(oldName: String, newName: String): Boolean {
+        return try {
+            val target = java.io.File(dir, newName)
+            if (target.exists()) return false
+            val ok = java.io.File(dir, oldName).renameTo(target)
+            if (ok) {
+                bytesCache.remove(oldName)
+                bytesCache.remove(newName)
+            }
+            ok
+        } catch (e: Exception) { false }
+    }
 
     private fun directOverwrite(target: java.io.File, bytes: ByteArray): Boolean {
         return try {

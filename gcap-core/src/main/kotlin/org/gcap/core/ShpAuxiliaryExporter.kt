@@ -65,9 +65,13 @@ object ShpAuxiliaryExporter {
                 "GPS_MAP", "$baseNameWithoutExt.prj", prjContent.toByteArray(Charsets.US_ASCII)
             )
         }
-        val cpg = storage.writeSubFolderBytes(
-            "GPS_MAP", "$baseNameWithoutExt.cpg", CPG_CONTENT.toByteArray(Charsets.US_ASCII)
-        )
-        return prjOk && cpg
+        val cpgOk = if (storage.readBytes("GPS_MAP/$baseNameWithoutExt.cpg") != null) {
+            true
+        } else {
+            storage.writeSubFolderBytes(
+                "GPS_MAP", "$baseNameWithoutExt.cpg", CPG_CONTENT.toByteArray(Charsets.US_ASCII)
+            )
+        }
+        return prjOk && cpgOk
     }
 }

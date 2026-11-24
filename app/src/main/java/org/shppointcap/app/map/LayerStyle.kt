@@ -139,6 +139,19 @@ object LayerStyle {
         return out
     }
 
+    /** Keep first occurrence per case-insensitive trimmed name. */
+    fun dedupeSpecs(specs: List<LayerSpec>): List<LayerSpec> {
+        val seen = mutableSetOf<String>()
+        val out = mutableListOf<LayerSpec>()
+        for (s in specs) {
+            val key = s.name.trim().lowercase()
+            if (key in seen) continue
+            seen.add(key)
+            out.add(s)
+        }
+        return out
+    }
+
     /** Merge a layers array into an existing project doc, preserving settings. */
     fun docWithLayers(existingText: String?, specs: List<LayerSpec>): String {
         val root = try {
@@ -147,7 +160,7 @@ object LayerStyle {
             JSONObject()
         }
         root.put("schema", SCHEMA)
-        root.put("layers", layersJson(specs))
+        root.put("layers", layersJson(dedupeSpecs(specs)))
         return root.toString(1)
     }
 
@@ -171,7 +184,7 @@ object LayerStyle {
         val wanted = stems.map { it.trim() }.filter { it.isNotEmpty() }.distinctBy { it.lowercase() }
         val existing = try {
             if (existingText.isNullOrBlank()) emptyList()
-            else parseProject(existingText).filter { it.name.isNotBlank() }
+            else dedupeSpecs(parseProject(existingText).filter { it.name.isNotBlank() })
         } catch (e: Exception) {
             emptyList()
         }

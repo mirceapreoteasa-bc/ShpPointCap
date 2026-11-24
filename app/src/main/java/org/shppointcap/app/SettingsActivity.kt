@@ -22,6 +22,7 @@ import org.gcap.core.ShpAuxiliaryExporter
 import org.gcap.core.ShpFormat
 import org.json.JSONObject
 import org.shppointcap.app.map.FileMapDir
+import org.shppointcap.app.map.IntegrityManifest
 import org.shppointcap.app.map.LayerImport
 import org.shppointcap.app.map.LayerHealing
 import org.shppointcap.app.map.LayerStyle
@@ -56,6 +57,7 @@ class SettingsActivity : AppCompatActivity() {
     private var addPointLayer = "XGV_MP"
     private var mobLayer = "POINTS"
     private var trackLayer = "track"
+    private var gpsAccuracyThresholdM = "10"
 
     private val pickFolder = registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri: Uri? ->
         if (uri != null) {
@@ -85,6 +87,7 @@ class SettingsActivity : AppCompatActivity() {
         addPointLayer = cur.addPointLayer
         mobLayer = cur.mobLayer
         trackLayer = cur.trackLayer
+        gpsAccuracyThresholdM = cur.gpsAccuracyThresholdM.let { if (it == it.toLong().toDouble()) it.toLong().toString() else it.toString() }
 
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -166,6 +169,12 @@ class SettingsActivity : AppCompatActivity() {
             "Minimum distance … meters in track",
             "Min distance between track nodes, avoids overcrowding. Default 5.",
             numEdit(trackMinDist, "5") { trackMinDist = it },
+        ))
+
+        list.addView(settingRow(
+            "GPS accuracy threshold (metres)",
+            "Refuse to record a point when the fix accuracy exceeds this value. Default 10.",
+            numEdit(gpsAccuracyThresholdM, "10") { gpsAccuracyThresholdM = it },
         ))
 
         val scaleLabels = LayerStyle.FIXED_SCALES.map { "1:$it" }
@@ -398,6 +407,9 @@ class SettingsActivity : AppCompatActivity() {
                     .show()
             }
         })
+        box.addView(commandButton("Write integrity manifest").apply {
+            setOnClickListener { writeIntegrityManifest() }
+        })
         return box
     }
 
@@ -418,6 +430,7 @@ class SettingsActivity : AppCompatActivity() {
             addPointLayer = addPointLayer,
             mobLayer = mobLayer,
             trackLayer = trackLayer,
+            gpsAccuracyThresholdM = gpsAccuracyThresholdM.toDoubleOrNull() ?: 10.0,
         )
     }
 
@@ -473,6 +486,27 @@ class SettingsActivity : AppCompatActivity() {
         } catch (e: Exception) {
             false
         }
+    }
+
+    private fun writeIntegrityManifest() {
+        Toast.makeText(this, "Hashing…", Toast.LENGTH_SHORT).show()
+        Thread {
+            val result = try {
+                val names = mapDir.listFiles()
+                val json = IntegrityManifest.build(names) { n ->
+                    try { mapDir.readFile(n) } catch (e: Exception) { null }
+                }
+                val bytes = json.toByteArray(Charsets.UTF_8)
+                val existing = mapDir.listFiles().firstOrNull { it.equals("integrity.json", true) }
+                val ok = if (existing != null) mapDir.overwriteFile(existing, bytes) else mapDir.createFile("integrity.json", bytes)
+                if (ok) "Integrity manifest written" else "Failed to write integrity.json"
+            } catch (e: Exception) {
+                "Failed: ${e.javaClass.simpleName}: ${e.message}"
+            }
+            runOnUiThread {
+                if (!isDestroyed && !isFinishing) Toast.makeText(this, result, Toast.LENGTH_LONG).show()
+            }
+        }.start()
     }
 
     // ---- new-layer templates ---------------------------------------------------

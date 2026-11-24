@@ -27,6 +27,7 @@ import org.gcap.core.ShpAuxiliaryExporter
 import org.gcap.core.ShpFormat
 import org.shppointcap.app.map.Albers
 import org.shppointcap.app.map.FileMapDir
+import org.shppointcap.app.map.GpsQuality
 import org.shppointcap.app.map.LayerImport
 import org.shppointcap.app.map.LayerStyle
 import org.shppointcap.app.map.MapCanvasView
@@ -647,6 +648,10 @@ class MapActivity : AppCompatActivity() {
         if (!mapStarted) { Toast.makeText(this, "Start_MAP first", Toast.LENGTH_SHORT).show(); return }
         val loc = latestLoc
         if (loc == null) { Toast.makeText(this, "No GPS fix yet", Toast.LENGTH_LONG).show(); return }
+        if (!GpsQuality.accuracyOk(loc.accuracy, settings.gpsAccuracyThresholdM)) {
+            Toast.makeText(this, "GPS accuracy ${loc.accuracy.toInt()} m exceeds threshold ${settings.gpsAccuracyThresholdM.toInt()} m - not recorded", Toast.LENGTH_LONG).show()
+            return
+        }
         val (e, n) = Utm.wgs84ToUtmZone(loc.latitude, loc.longitude, workingZone())
         mapView.centerE = e
         mapView.centerN = n
@@ -695,6 +700,7 @@ class MapActivity : AppCompatActivity() {
         val fileCrs = shpFile?.let { Utm.classifyCrs(prjFor(it)) } ?: Utm.Crs.WGS84_DEGREES
         val coords = ArrayList<DoubleArray>()
         val names = ArrayList<String>()
+        val existingGnssRows = ArrayList<List<String>>()
         if (shpFile != null) {
             try {
                 val bytes = mapDir.readFile(shpFile)
@@ -706,6 +712,7 @@ class MapActivity : AppCompatActivity() {
                 }
             } catch (ex: Exception) { }
             names.addAll(pointsDbfNames())
+            existingGnssRows.addAll(pointsDbfRows())
         }
         if (fileCrs == Utm.Crs.WGS84_DEGREES) {
             val (lat, lon) = Utm.utmToLatLon(e, n, workingZone())
@@ -714,9 +721,31 @@ class MapActivity : AppCompatActivity() {
             coords.add(doubleArrayOf(e, n))
         }
         names.add(name)
+        val gnssRows = ArrayList<List<String>>()
+        for (i in 0 until coords.size - 1) {
+            val er = existingGnssRows.getOrNull(i)
+            gnssRows.add(listOf(
+                names.getOrNull(i).orEmpty(),
+                er?.getOrNull(1).orEmpty(),
+                er?.getOrNull(2).orEmpty(),
+                er?.getOrNull(3).orEmpty(),
+            ))
+        }
+        val sat = if (satCount < 0) 0 else satCount
+        val locForMeta = latestLoc
+        val newMeta = if (locForMeta != null) GpsQuality.capture(locForMeta, sat) else GpsQuality.GnssMeta(0.0, "UNKNOWN", sat)
+        val newRow = mutableListOf(name)
+        newRow.addAll(GpsQuality.rowValues(newMeta))
+        gnssRows.add(newRow)
+        val dbfFields = listOf(
+            ShpFormat.DbfField("Name", 'C', 15, 0),
+            ShpFormat.DbfField("HDOP", 'N', 6, 2),
+            ShpFormat.DbfField("FIX_TYPE", 'C', 8, 0),
+            ShpFormat.DbfField("SATS", 'N', 3, 0),
+        )
         var ok = writeMapFile("$base.shp", ShpFormat.buildPointShp(coords))
         ok = writeMapFile("$base.shx", ShpFormat.buildPointShx(coords)) && ok
-        ok = writeMapFile("$base.dbf", ShpFormat.buildDbf(ByteArray(0), names, "Name", 15)) && ok
+        ok = writeMapFile("$base.dbf", ShpFormat.buildDbfFields(dbfFields, gnssRows)) && ok
         if (ok) {
             // Sidecars: only for a brand-new file, and always as WGS 84 so the
             // .prj matches the degrees just written. Rewriting them on every
@@ -744,6 +773,27 @@ class MapActivity : AppCompatActivity() {
             val idx = fields.indexOfFirst { it.name.equals("Name", ignoreCase = true) }
             if (idx < 0) emptyList()
             else ShpFormat.readDbfRows(db).map { it.values.getOrNull(idx) ?: "" }
+        } catch (ex: Exception) { emptyList() }
+    }
+    /** Existing POINTS.dbf rows as [Name, HDOP, FIX_TYPE, SATS], blanks for missing columns. */
+    private fun pointsDbfRows(): List<List<String>> {
+        val dbfName = shpFileFor("points")?.let { listFileFor(it, ".dbf") } ?: return emptyList()
+        val db = try { mapDir.readFile(dbfName) } catch (ex: Exception) { null } ?: return emptyList()
+        return try {
+            val fields = ShpFormat.dbfHeader(db).fields
+            val nameIdx = fields.indexOfFirst { it.name.equals("Name", ignoreCase = true) }
+            val hdopIdx = fields.indexOfFirst { it.name.equals("HDOP", ignoreCase = true) }
+            val fixIdx = fields.indexOfFirst { it.name.equals("FIX_TYPE", ignoreCase = true) }
+            val satsIdx = fields.indexOfFirst { it.name.equals("SATS", ignoreCase = true) }
+            ShpFormat.readDbfRows(db).map { row ->
+                val vals = row.values
+                listOf(
+                    if (nameIdx < 0) "" else vals.getOrNull(nameIdx).orEmpty(),
+                    if (hdopIdx < 0) "" else vals.getOrNull(hdopIdx).orEmpty(),
+                    if (fixIdx < 0) "" else vals.getOrNull(fixIdx).orEmpty(),
+                    if (satsIdx < 0) "" else vals.getOrNull(satsIdx).orEmpty(),
+                )
+            }
         } catch (ex: Exception) { emptyList() }
     }
 
@@ -1455,6 +1505,13 @@ class MapActivity : AppCompatActivity() {
     private fun commitEdits(quiet: Boolean = false) {
         if (writeBusy) return
         val pts = currentEditPoints()
+        if (pts.any { it.name.isBlank() }) {
+            if (!quiet) Toast.makeText(this, "Cannot save: a point Name is blank", Toast.LENGTH_LONG).show()
+            return
+        }
+        if (pts.any { it.name.length > LayerVerification.NAME_MAX_LEN }) {
+            if (!quiet) Toast.makeText(this, "Warning: a point Name exceeds ${LayerVerification.NAME_MAX_LEN} characters", Toast.LENGTH_LONG).show()
+        }
         // Non-UTM editable layers persist in native coords: the canvas edits
         // in UTM metres, convert back on write (working zone).
         val file = shpFileFor(editableName)
@@ -1787,6 +1844,7 @@ class MapActivity : AppCompatActivity() {
      *  GPS glitch, not a track segment). */
     private fun addTrackFix(force: Boolean) {
         val loc = latestLoc ?: return
+        if (!GpsQuality.accuracyOk(loc.accuracy, settings.gpsAccuracyThresholdM)) return
         if (!loc.hasAccuracy() && !force) return
         val zone = workingZone()
         val (e, n) = Utm.wgs84ToUtmZone(loc.latitude, loc.longitude, zone)

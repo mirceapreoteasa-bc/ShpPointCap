@@ -14,6 +14,7 @@ import android.util.AttributeSet
 import android.view.MotionEvent
 import android.view.View
 import org.gcap.core.ShpFormat
+import org.shppointcap.app.map.raster.RasterLayer
 
 /**
  * North-oriented UTM map canvas. The viewport always shows a fixed
@@ -221,6 +222,13 @@ class MapCanvasView @JvmOverloads constructor(
 
     val layers = mutableListOf<MapLayer>()
 
+    /** Optional raster basemap bottom layer (Phase 6). Null when disabled. */
+    var rasterLayer: RasterLayer? = null
+    var rasterEnabled: Boolean = false
+
+    /** Public world-to-screen transform for external layers (raster placement). */
+    fun worldToScreenPublic(e: Double, n: Double, out: FloatArray) = worldToScreen(e, n, out)
+
     /** Layers with at least this many shapes get a cached bitmap (bounds memory). */
     private val CACHE_MIN_SHAPES = 30
 
@@ -327,6 +335,12 @@ class MapCanvasView @JvmOverloads constructor(
             vpE = centerE; vpN = centerN; vpScale = scaleDenominator
             for (l in layers) l.dirty = true
         }
+        // Bottom-layer raster basemap (Phase 6): shares the 40 MB budget.
+        if (rasterEnabled && rasterLayer != null && width > 0 && height > 0) {
+            trimCaches()
+            rasterLayer?.draw(canvas, centerE, centerN, scaleDenominator, width, height)
+        }
+
         for (layer in layers) {
             if (!layer.visible) continue
             val bmp = layer.cache

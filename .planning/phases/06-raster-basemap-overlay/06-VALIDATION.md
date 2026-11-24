@@ -3,7 +3,7 @@ phase: "6"
 slug: "raster-basemap-overlay"
 status: draft
 nyquist_compliant: true
-wave_0_complete: true
+wave_0_complete: false
 created: "2026-11-20"
 ---
 

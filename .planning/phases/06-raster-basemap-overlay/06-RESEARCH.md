@@ -265,13 +265,13 @@ fun decodeGuarded(bytes: ByteArray): Bitmap? {
 | A4 | `mil.nga:tiff` 3.0.0 can decode the target GeoTIFFs (compression, tiling) | Standard Stack | If not, defer RB-04 and require offline conversion to MBTiles |
 | A5 | 8-bit/RGB_565 is acceptable visual quality for a basemap | Memory Limits | If field users need full colour, use ARGB_8888 and reduce cache count |
 
-## Open Questions
+## Open Questions (RESOLVED)
 
-1. **Mercator->UTM alignment tolerance.** What sub-metre error is acceptable for a field basemap? Recommendation: measure with a mesh-warp prototype; if >2 m, require UTM/Albers source.
-2. **SAF vs internal storage for the raster file.** SQLiteDatabase needs a path. Recommendation: support both by copying SAF selections to cache dir; document that internal-storage mode avoids the copy.
-3. **GeoTIFF in scope now or deferred?** CONTEXT defers RB-04. Recommendation: defer direct decode; ship an "offline conversion to MBTiles" policy note; only add `mil.nga:tiff` if user confirms field GeoTIFFs.
-4. **Feature flag location.** project.json `raster` section vs separate file. Recommendation: project.json `raster: { enabled, file, crs }`.
-5. **Tile cache split.** How many MB for basemap vs vectors. Recommendation: 20/20 split of the 40 MB budget, configurable.
+1. **Mercator->UTM alignment tolerance.** RESOLVED: Use per-tile mesh warp via `Mercator.mercatorMetresToLatLon -> Utm.wgs84ToUtmZone(lat, lon, zone)` for each tile corner, then `worldToScreen` (or compute screen positions inside `MapCanvasView`); accept sub-metre error over small viewports, require UTM/Albers source for exact alignment.
+2. **SAF vs internal storage for the raster file.** RESOLVED: SAF picks are copied to the app cache dir off-thread (worker thread + copying banner); internal-storage paths are used directly without copy.
+3. **GeoTIFF in scope now or deferred?** RESOLVED: GeoTIFF direct decode deferred to a follow-up (RB-04 policy); v1 adopts offline conversion to MBTiles and toasts on GeoTIFF selection.
+4. **Feature flag location.** RESOLVED: `raster.enabled` (plus `file`, `crs`) in the `raster` section of `project.json`, defaulting to false.
+5. **Tile cache split.** RESOLVED: 20 MB for basemap tiles of the 40 MB bitmap budget, leaving 20 MB for vectors; configurable via TileCache cap.
 
 ## Environment Availability
 

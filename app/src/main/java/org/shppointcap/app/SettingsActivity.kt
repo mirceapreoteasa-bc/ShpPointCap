@@ -27,6 +27,7 @@ import org.shppointcap.app.map.IntegrityManifest
 import org.shppointcap.app.map.LayerImport
 import org.shppointcap.app.map.LayerHealing
 import org.shppointcap.app.map.LayerStyle
+import org.shppointcap.app.map.LayerVerification
 import org.shppointcap.app.map.MapCanvasView
 import org.shppointcap.app.map.MapFileDir
 import org.shppointcap.app.map.AutosaveCoerce
@@ -193,6 +194,14 @@ class SettingsActivity : AppCompatActivity() {
             "Check every .shp for sidecars, readable header, known CRS and project match.",
             actionButton("Verify…").apply {
                 setOnClickListener { verifyLayers() }
+            },
+        ))
+
+        list.addView(settingRow(
+            "Verify data",
+            "Read-only check of every map layer (sidecars, header, CRS, project match). Moved here from the map page.",
+            actionButton("Verify…").apply {
+                setOnClickListener { verifyData() }
             },
         ))
 
@@ -780,6 +789,81 @@ class SettingsActivity : AppCompatActivity() {
      * match) on a background thread, then report per layer. Read-only: fixes
      * nothing, so a scary report can't break data.
      */
+    private fun verifyData() {
+        Toast.makeText(this, "Checking data…", Toast.LENGTH_SHORT).show()
+        Thread {
+            val inputs = try {
+                val files = mapDir.listFiles().filter { it.endsWith(".shp", true) }
+                val specs = projectDocText()?.let {
+                    try { LayerStyle.parseProject(it) } catch (e: Exception) { emptyList() }
+                } ?: emptyList()
+                val match = LayerStyle.match(files, specs)
+                match.ordered.map { e ->
+                    val shpBytes = try { mapDir.readFile(e.file) } catch (ex: Exception) { null }
+                    val dbfName = sidecarFor(e.file, ".dbf")
+                    val dbfBytes = dbfName?.let { try { mapDir.readFile(it) } catch (ex: Exception) { null } }
+                    val prj = prjSidecarFor(e.file)
+                    LayerVerification.LayerInput(
+                        e.file.substringBeforeLast('.'),
+                        e.spec?.visible != false,
+                        prj,
+                        shpBytes,
+                        dbfBytes,
+                    )
+                }
+            } catch (ex: Exception) {
+                emptyList<LayerVerification.LayerInput>()
+            }
+            val report = LayerVerification.scan(inputs)
+            runOnUiThread { showDataVerificationDialog(report) }
+        }.start()
+    }
+
+    private fun sidecarFor(shpName: String, ext: String): String? {
+        val stem = shpName.substringBeforeLast('.')
+        return mapDir.listFiles().firstOrNull {
+            it.substringBeforeLast('.').equals(stem, true) && it.endsWith(ext, true)
+        }
+    }
+
+    private fun prjSidecarFor(shpName: String): String? {
+        val stem = shpName.substringBeforeLast('.')
+        for (ext in listOf("prj", "PRJ", "Prj")) {
+            val hit = mapDir.listFiles().firstOrNull { it.equals("$stem.$ext", false) }
+            if (hit != null) {
+                try {
+                    return LayerImport.decodePrj(mapDir.readFile(hit))
+                } catch (e: Exception) { /* fall through */ }
+            }
+        }
+        return null
+    }
+
+    private fun showDataVerificationDialog(report: LayerVerification.ScanReport) {
+        val sb = StringBuilder()
+        sb.append("Layers: ${report.layerCount}  OK: ${report.okLayers}  Issues: ${report.issueLayers}\n")
+        if (report.workingZone != null) sb.append("Working zone: ${report.workingZone}\n")
+        sb.append("\n")
+        for (lr in report.layers) {
+            sb.append("${if (lr.ok) "[OK]" else "[!!]"} ${lr.name} (${lr.crsKind}, zone ${lr.utmZone}, ${lr.recordCount} recs)\n")
+            if (lr.issues.isEmpty()) {
+                sb.append("  no issues\n")
+            } else {
+                for (iss in lr.issues) {
+                    val count = if (iss.count > 1) " (x${iss.count})" else ""
+                    sb.append("  - ${iss.code}: ${iss.message}$count\n")
+                }
+            }
+        }
+        val tv = TextView(this).apply { text = sb.toString(); setPadding(16, 16, 16, 16) }
+        val sv = ScrollView(this).apply { addView(tv) }
+        AlertDialog.Builder(this)
+            .setTitle("Verification report")
+            .setView(sv)
+            .setPositiveButton("OK", null)
+            .show()
+    }
+
     private fun verifyLayers() {
         Toast.makeText(this, "Checking layers…", Toast.LENGTH_SHORT).show()
         Thread {

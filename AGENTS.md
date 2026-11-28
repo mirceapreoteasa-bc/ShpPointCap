@@ -42,4 +42,4 @@ Whenever source code is modified to solve a bug or add a feature, remind the use
 - **Keep Only One Active Build:** When rebuilding an installer, move older builds into an `archive/` subfolder so only the newest installer stays in `dist/`, `release/`, or `build/outputs/`.
 - **Log Latest Build:** Update the status line below whenever a new installer is built or a major issue is solved:
   - **Latest Solved Issue:** Ported ForestNavigator classify() for all UTM zones 7-11, fixed Kotlin escape sequences, updated tests
-  - **Latest Installer File & Timestamp:** app-standard-release.apk + app-bv9800-release.apk, 2026-11-18 16:39
+  - **Latest Installer File & Timestamp:** debug APKs `release/app-bv9800-debug.apk` and `release/app-standard-debug.apk`, built 2026-11-28. Changes are listed in `docs/CHANGES-2026-11-28.md`. No signing key yet, so no signed release build.

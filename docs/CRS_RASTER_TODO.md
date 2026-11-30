@@ -95,7 +95,7 @@ Forward projection already handles it; zone detection and working zone logic nee
 **Dependency:** M1 (Mercator module)
 **Effort:** Large
 
-### L2. Raster Reprojection — XL
+### L2. Raster Reprojection — XL ✅ DONE
 **What:** Proper pixel-level reprojection between any source and target CRS.
 **Includes:** Affine transformation per pixel, resampling (nearest/bilinear/cubic).
 **Where:** New module `raster/Reproject.kt`

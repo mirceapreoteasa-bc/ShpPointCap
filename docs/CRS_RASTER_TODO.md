@@ -57,7 +57,7 @@ Currently line ~1182 calls `RasterCrs.classify(reader.format, reader.metadata, n
 **Dependency:** H1
 **Effort:** Medium
 
-### M2. NTv2 Datum Transformation — L
+### M2. NTv2 Datum Transformation — L ✅ DONE
 **What:** Replace the NAD83≈WGS84 assumption (1–2 m error) with NTv2 grid shift.
 **Where:** New module `Ntv2.kt`, applied in `Utm.classify()` and `Albers`/`Lambert` conversions.
 **Dependency:** Requires embedding or downloading an NTv2 grid file (~5 MB for Canada).

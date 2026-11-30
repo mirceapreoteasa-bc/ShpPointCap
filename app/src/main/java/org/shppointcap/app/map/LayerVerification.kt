@@ -318,4 +318,118 @@ object LayerVerification {
 
         return conflicts
     }
+
+    // ---- Raster-shapefile alignment verification (L5) -----------------------
+
+    /**
+     * Bounding box in a common coordinate space (working UTM).
+     */
+    data class Bounds(val minX: Double, val minY: Double, val maxX: Double, val maxY: Double) {
+        val width: Double get() = maxX - minX
+        val height: Double get() = maxY - minY
+        val area: Double get() = width * height
+
+        fun isEmpty(): Boolean = width <= 0 || height <= 0
+
+        fun intersects(other: Bounds): Boolean {
+            if (isEmpty() || other.isEmpty()) return false
+            return minX < other.maxX && maxX > other.minX &&
+                minY < other.maxY && maxY > other.minY
+        }
+
+        fun contains(other: Bounds): Boolean {
+            if (isEmpty() || other.isEmpty()) return false
+            return minX <= other.minX && maxX >= other.maxX &&
+                minY <= other.minY && maxY >= other.maxY
+        }
+
+        fun intersection(other: Bounds): Bounds? {
+            if (!intersects(other)) return null
+            return Bounds(
+                maxOf(minX, other.minX),
+                maxOf(minY, other.minY),
+                minOf(maxX, other.maxX),
+                minOf(maxY, other.maxY),
+            )
+        }
+    }
+
+    /**
+     * Result of raster-vector alignment check.
+     */
+    data class AlignmentResult(
+        val status: Status,
+        val message: String,
+        val rasterBounds: Bounds?,
+        val vectorBounds: Bounds?,
+        val overlapFraction: Double, // 0.0 to 1.0, fraction of vector area covered by raster
+    ) {
+        enum class Status { FULL_OVERLAP, PARTIAL_OVERLAP, NO_OVERLAP, NO_RASTER, NO_VECTORS }
+    }
+
+    /**
+     * Check spatial alignment between a raster basemap and vector layers.
+     *
+     * Both bounds must be in the same coordinate space (working UTM).
+     *
+     * @param rasterBounds raster extent in working UTM (null if no raster)
+     * @param vectorBounds vector extent in working UTM (null if no vectors)
+     * @return alignment result with status and human-readable message
+     */
+    fun checkRasterVectorAlignment(
+        rasterBounds: Bounds?,
+        vectorBounds: Bounds?,
+    ): AlignmentResult {
+        if (rasterBounds == null) {
+            return AlignmentResult(
+                AlignmentResult.Status.NO_RASTER,
+                "No raster basemap loaded — cannot verify alignment",
+                null, vectorBounds, 0.0,
+            )
+        }
+        if (vectorBounds == null || vectorBounds.isEmpty()) {
+            return AlignmentResult(
+                AlignmentResult.Status.NO_VECTORS,
+                "No vector layers loaded — cannot verify alignment",
+                rasterBounds, null, 0.0,
+            )
+        }
+
+        if (!rasterBounds.intersects(vectorBounds)) {
+            return AlignmentResult(
+                AlignmentResult.Status.NO_OVERLAP,
+                "Raster and vector layers have NO spatial overlap. " +
+                    "Raster: (${rasterBounds.minX.toInt()}, ${rasterBounds.minY.toInt()}) to " +
+                    "(${rasterBounds.maxX.toInt()}, ${rasterBounds.maxY.toInt()}). " +
+                    "Vectors: (${vectorBounds.minX.toInt()}, ${vectorBounds.minY.toInt()}) to " +
+                    "(${vectorBounds.maxX.toInt()}, ${vectorBounds.maxY.toInt()}). " +
+                    "Check mapsheet, CRS, or datum.",
+                rasterBounds, vectorBounds, 0.0,
+            )
+        }
+
+        val intersection = rasterBounds.intersection(vectorBounds)!!
+        val overlapArea = intersection.area
+        val vectorArea = vectorBounds.area
+        val fraction = if (vectorArea > 0) (overlapArea / vectorArea).coerceIn(0.0, 1.0) else 0.0
+
+        return if (fraction >= 0.999) {
+            AlignmentResult(
+                AlignmentResult.Status.FULL_OVERLAP,
+                "Raster fully covers all vector layers (${(fraction * 100).toInt()}% coverage)",
+                rasterBounds, vectorBounds, fraction,
+            )
+        } else {
+            AlignmentResult(
+                AlignmentResult.Status.PARTIAL_OVERLAP,
+                "Raster partially covers vector layers (${(fraction * 100).toInt()}% coverage). " +
+                    "Part of the work area has no basemap coverage. " +
+                    "Raster: (${rasterBounds.minX.toInt()}, ${rasterBounds.minY.toInt()}) to " +
+                    "(${rasterBounds.maxX.toInt()}, ${rasterBounds.maxY.toInt()}). " +
+                    "Vectors: (${vectorBounds.minX.toInt()}, ${vectorBounds.minY.toInt()}) to " +
+                    "(${vectorBounds.maxX.toInt()}, ${vectorBounds.maxY.toInt()}).",
+                rasterBounds, vectorBounds, fraction,
+            )
+        }
+    }
 }

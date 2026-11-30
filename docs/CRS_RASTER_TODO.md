@@ -114,7 +114,7 @@ Forward projection already handles it; zone detection and working zone logic nee
 **Dependency:** None
 **Effort:** Small
 
-### L5. Raster-Shapfile Alignment Verification — M
+### L5. Raster-Shapfile Alignment Verification — M ✅ DONE
 **What:** Check that raster and vector layers align correctly after reprojection.
 **Where:** `LayerVerification.kt` (add raster checks)
 **Dependency:** H3 (raster CRS from .prj)

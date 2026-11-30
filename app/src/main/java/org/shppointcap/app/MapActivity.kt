@@ -26,6 +26,7 @@ import org.gcap.core.NtsSheets
 import org.gcap.core.ShpAuxiliaryExporter
 import org.gcap.core.ShpFormat
 import org.shppointcap.app.map.Albers
+import org.shppointcap.app.map.Lambert
 import org.shppointcap.app.map.FileMapDir
 import org.shppointcap.app.map.GpsQuality
 import org.shppointcap.app.map.LayerImport
@@ -934,6 +935,18 @@ class MapActivity : AppCompatActivity() {
                     })
                 }, zone)
             }
+            Utm.Crs.LAMBERT -> {
+                val params = file?.let { prjFor(it) }?.let { Lambert.params(it) }
+                    ?: return emptyList()
+                toUtm(shapes.map { s ->
+                    s.copy(parts = s.parts.map { part ->
+                        part.map { pt ->
+                            val (lat, lon) = Lambert.toWgs84(pt[0], pt[1], params)
+                            doubleArrayOf(lon, lat)
+                        }
+                    })
+                }, zone)
+            }
             else -> shapes
         }
     }
@@ -955,6 +968,13 @@ class MapActivity : AppCompatActivity() {
                 val (lat, lon) = Utm.utmToLatLon(e, n, zone)
                 val (ae, an) = Albers.fromWgs84(lat, lon, params)
                 doubleArrayOf(ae, an)
+            }
+            Utm.Crs.LAMBERT -> {
+                val params = file?.let { prjFor(it) }?.let { Lambert.params(it) }
+                    ?: return doubleArrayOf(e, n)
+                val (lat, lon) = Utm.utmToLatLon(e, n, zone)
+                val (le, ln) = Lambert.fromWgs84(lat, lon, params)
+                doubleArrayOf(le, ln)
             }
             else -> doubleArrayOf(e, n)
         }

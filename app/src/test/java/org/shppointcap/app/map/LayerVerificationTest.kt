@@ -89,7 +89,7 @@ class LayerVerificationTest {
         val coords = listOf(doubleArrayOf(1.0, 2.0))
         val shp = ShpFormat.buildPointShp(coords)
         val dbf = ShpFormat.buildDbfFields(listOf("Name" to 15), listOf(listOf("A")))
-        val report = LayerVerification.inspectLayer("t.shp", true, "PROJCS[\"Foo\",PROJECTION[\"Lambert\"]]", shp, dbf)
+        val report = LayerVerification.inspectLayer("t.shp", true, "PROJCS[\"Foo\",PROJECTION[\"UnknownProjection\"]]", shp, dbf)
         assertTrue(report.issues.any { it.code == "crs-unknown" })
     }
 

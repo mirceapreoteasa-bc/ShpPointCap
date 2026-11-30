@@ -22,7 +22,7 @@ and a dependency note.
 **Dependency:** None
 **Effort:** Small (add lookup table)
 
-### H2. Lambert Conformal Conic Module — M
+### H2. Lambert Conformal Conic Module — M ✅ DONE
 **What:** Implement Lambert projection (parallel to Albers) for layers that use it.
 BC uses Lambert for some mapping products (e.g., BC TRIM).
 **Where:** New `object Lambert` in `Utm.kt` (or separate file), following the Albers pattern.

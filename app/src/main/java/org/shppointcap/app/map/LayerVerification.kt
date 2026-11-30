@@ -115,6 +115,7 @@ object LayerVerification {
                     Utm.Crs.UTM_METERS -> x < UTM_EAST_MIN || x > UTM_EAST_MAX || y < UTM_NORTH_MIN || y > UTM_NORTH_MAX
                     Utm.Crs.WGS84_DEGREES -> x < WGS_LON_MIN || x > WGS_LON_MAX || y < WGS_LAT_MIN || y > WGS_LAT_MAX
                     Utm.Crs.ALBERS -> x < ALBERS_MIN || x > ALBERS_MAX || y < ALBERS_MIN || y > ALBERS_MAX
+                    Utm.Crs.LAMBERT -> x < ALBERS_MIN || x > ALBERS_MAX || y < ALBERS_MIN || y > ALBERS_MAX
                     else -> false
                 }
                 if (oob) oobPts++

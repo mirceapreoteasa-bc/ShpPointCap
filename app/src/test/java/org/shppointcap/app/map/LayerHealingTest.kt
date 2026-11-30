@@ -89,7 +89,7 @@ class LayerHealingTest {
             shpName = "t.shp",
             presentSidecars = setOf("shx", "dbf", "prj", "cpg"),
             headerBytes = pointShpBytes(),
-            prjText = """PROJCS["Foo",PROJECTION["Lambert"]]""",
+            prjText = """PROJCS["Foo",PROJECTION["UnknownProjection"]]""",
         )
         val report = LayerHealing.scan(listOf(fs), null)
         assertTrue(report.layers[0].issues.any { it.code == "crs-unknown" })

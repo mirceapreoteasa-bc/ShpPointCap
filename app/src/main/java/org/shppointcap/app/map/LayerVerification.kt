@@ -235,6 +235,7 @@ object LayerVerification {
      */
     fun rasterCrsLabel(crs: RasterCrs): String = when (crs) {
         RasterCrs.WEB_MERCATOR -> "Web Mercator (EPSG:3857)"
+        RasterCrs.UTM_MATCH -> "UTM (matching zone)"
         RasterCrs.UTM_MISMATCH -> "UTM (zone mismatch)"
         RasterCrs.UNKNOWN -> "Unknown CRS"
     }
@@ -308,6 +309,9 @@ object LayerVerification {
                 }
                 RasterCrs.WEB_MERCATOR -> {
                     // Web Mercator is expected for rasters — no conflict
+                }
+                RasterCrs.UTM_MATCH -> {
+                    // UTM in matching zone — no conflict
                 }
             }
         }

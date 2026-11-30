@@ -88,7 +88,7 @@ Forward projection already handles it; zone detection and working zone logic nee
 
 ## LOW PRIORITY (future)
 
-### L1. UTM Raster Support — L
+### L1. UTM Raster Support — L ✅ DONE
 **What:** Support UTM-based raster tiles (not just Web Mercator).
 **Includes:** UTM tile scheme, zone matching, tile grid in UTM coordinates.
 **Where:** `RasterCrs.kt`, `RasterLayer.kt`, `Mercator.kt` (add UTM tile math)

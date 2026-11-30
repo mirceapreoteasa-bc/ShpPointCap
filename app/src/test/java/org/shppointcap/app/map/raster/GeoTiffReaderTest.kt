@@ -283,6 +283,30 @@ class GeoTiffReaderTest {
     }
 
     @Test
+    fun viewportPixels() {
+        val data = buildStrippedTiff(width = 4, height = 4, tiepointX = 500000.0, tiepointY = 5600000.0, scaleX = 1.0, scaleY = 1.0)
+        val reader = GeoTiffReader(data)
+        // Viewport covering the whole image
+        val vp = reader.viewportPixels(500000.0, 5599996.0, 500004.0, 5600000.0)
+        assertEquals(0, vp[0]) // minCol
+        assertEquals(0, vp[1]) // minRow
+        assertEquals(3, vp[2]) // maxCol
+        assertEquals(3, vp[3]) // maxRow
+    }
+
+    @Test
+    fun viewportPixelsPartial() {
+        val data = buildStrippedTiff(width = 4, height = 4, tiepointX = 500000.0, tiepointY = 5600000.0, scaleX = 1.0, scaleY = 1.0)
+        val reader = GeoTiffReader(data)
+        // Viewport covering top-left 2x2
+        val vp = reader.viewportPixels(500000.0, 5599998.0, 500002.0, 5600000.0)
+        assertEquals(0, vp[0]) // minCol
+        assertEquals(0, vp[1]) // minRow
+        assertEquals(1, vp[2]) // maxCol
+        assertEquals(1, vp[3]) // maxRow
+    }
+
+    @Test
     fun bigEndianTiff() {
         // Build a minimal big-endian TIFF
         val buf = ByteBuffer.allocate(256).order(ByteOrder.BIG_ENDIAN)

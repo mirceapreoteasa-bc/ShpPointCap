@@ -6,12 +6,13 @@ package org.shppointcap.app.map.raster
  */
 enum class RasterCrs {
     WEB_MERCATOR,
+    UTM_MATCH,
     UTM_MISMATCH,
     UNKNOWN;
 
     companion object {
-        /** Supported image formats for raster tiles. */
-        private val IMAGE_FORMATS = setOf("png", "jpg", "jpeg", "webp", "")
+        /** Supported image formats for raster tiles and GeoTIFF. */
+        private val IMAGE_FORMATS = setOf("png", "jpg", "jpeg", "webp", "tif", "tiff", "geotiff", "")
 
         fun classify(
             format: String,
@@ -24,10 +25,30 @@ enum class RasterCrs {
             // Vector archives are not raster basemaps.
             if (fmt == "pbf" || fmt == "mvt" || fmt == "vector") return UNKNOWN
 
-            // UTM zone declared by a sidecar/archive that differs from the working zone.
+            // UTM zone declared by a sidecar/archive.
             val declaredZone = extractUtmZone(metadata, prjText)
-            if (declaredZone != null && declaredZone != workingZone) {
-                return UTM_MISMATCH
+            if (declaredZone != null) {
+                if (declaredZone != workingZone) {
+                    return UTM_MISMATCH
+                }
+                // Zone matches working zone → UTM_MATCH
+                // But only if the srsBlob indicates UTM (not mercator)
+                val srsBlob = buildString {
+                    append(metadata["srs"] ?: "")
+                    append(' ')
+                    append(metadata["coordinate_system"] ?: "")
+                    append(' ')
+                    append(metadata["crs"] ?: "")
+                    append(' ')
+                    append(metadata["coordinate-system"] ?: "")
+                    append(' ')
+                    append(prjText ?: "")
+                }.lowercase()
+                val utmSignals = listOf("utm", "transverse mercator", "326", "327", "269")
+                val isUtm = utmSignals.any { srsBlob.contains(it) }
+                if (isUtm) {
+                    return UTM_MATCH
+                }
             }
 
             // Spherical Mercator / EPSG:3857 signals.
@@ -63,7 +84,7 @@ enum class RasterCrs {
             return UNKNOWN
         }
 
-        fun isSupported(crs: RasterCrs): Boolean = crs == WEB_MERCATOR
+        fun isSupported(crs: RasterCrs): Boolean = crs == WEB_MERCATOR || crs == UTM_MATCH
 
         private fun extractUtmZone(metadata: Map<String, String>, prjText: String?): Int? {
             // Metadata keys that may carry a zone.

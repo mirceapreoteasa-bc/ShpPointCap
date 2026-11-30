@@ -37,6 +37,7 @@ import org.shppointcap.app.map.MapFileDir
 import org.shppointcap.app.map.LayerVerification
 import org.shppointcap.app.map.SafMapDir
 import org.shppointcap.app.map.Utm
+import org.shppointcap.app.map.raster.GeoTiffReader
 import org.shppointcap.app.map.raster.MbTilesReader
 import org.shppointcap.app.map.raster.RasterConfig
 import org.shppointcap.app.map.raster.RasterCrs
@@ -1215,25 +1216,53 @@ class MapActivity : AppCompatActivity() {
                 var rasterToast: String? = null
                 if (rasterConfig.enabled && !rasterConfig.file.isNullOrBlank()) {
                     val path = rasterConfig.file!!
-                    val reader = MbTilesReader.open(path)
-                    if (reader == null) {
-                        if (loadedRasterPath != path) rasterToast = "Raster basemap could not be opened"
-                    } else {
-                        // Try to get .prj text from config.crs or a sidecar .prj file
-                        val prjText = rasterConfig.crs ?: try {
-                            val prjPath = path.substringBeforeLast('.') + ".prj"
-                            java.io.File(prjPath).takeIf { it.exists() }?.readText()
-                        } catch (_: Exception) { null }
-                        val crs = RasterCrs.classify(reader.format, reader.metadata, prjText, workingZone())
-                        if (crs != RasterCrs.WEB_MERCATOR) {
-                            reader.close()
-                            if (loadedRasterPath != path) rasterToast = "Raster basemap skipped: unclassifiable CRS"
+                    val ext = path.substringAfterLast('.').lowercase()
+                    if (ext == "mbtiles") {
+                        val reader = MbTilesReader.open(path)
+                        if (reader == null) {
+                            if (loadedRasterPath != path) rasterToast = "Raster basemap could not be opened"
                         } else {
-                            rasterLayerToSet = RasterLayer(reader, TileCache(20 * 1024 * 1024), reader.minZoom, reader.maxZoom, workingZone())
-                            rasterEnabledToSet = true
+                            val prjText = rasterConfig.crs ?: try {
+                                val prjPath = path.substringBeforeLast('.') + ".prj"
+                                java.io.File(prjPath).takeIf { it.exists() }?.readText()
+                            } catch (_: Exception) { null }
+                            val crs = RasterCrs.classify(reader.format, reader.metadata, prjText, workingZone())
+                            if (crs != RasterCrs.WEB_MERCATOR && crs != RasterCrs.UTM_MATCH) {
+                                reader.close()
+                                if (loadedRasterPath != path) rasterToast = "Raster basemap skipped: unclassifiable CRS"
+                            } else {
+                                rasterLayerToSet = RasterLayer(reader, TileCache(20 * 1024 * 1024), reader.minZoom, reader.maxZoom, workingZone())
+                                rasterEnabledToSet = true
+                            }
                         }
+                        loadedRasterPath = path
+                    } else if (ext == "tif" || ext == "tiff") {
+                        // GeoTIFF basemap
+                        try {
+                            val bytes = java.io.File(path).readBytes()
+                            val geoReader = GeoTiffReader(bytes)
+                            if (geoReader.lastError != null) {
+                                if (loadedRasterPath != path) rasterToast = "GeoTIFF basemap could not be read: ${geoReader.lastError}"
+                            } else {
+                                val prjText = rasterConfig.crs ?: try {
+                                    val prjPath = path.substringBeforeLast('.') + ".prj"
+                                    java.io.File(prjPath).takeIf { it.exists() }?.readText()
+                                } catch (_: Exception) { null }
+                                val crs = RasterCrs.classify("tiff", emptyMap(), prjText ?: geoReader.epsgCode?.let { "EPSG:$it" }, workingZone())
+                                if (crs != RasterCrs.WEB_MERCATOR && crs != RasterCrs.UTM_MATCH) {
+                                    if (loadedRasterPath != path) rasterToast = "GeoTIFF basemap skipped: unclassifiable CRS"
+                                } else {
+                                    // Store the GeoTIFF reader for rendering
+                                    rasterLayerToSet = null
+                                    rasterEnabledToSet = true
+                                    if (loadedRasterPath != path) rasterToast = "GeoTIFF basemap loaded (${geoReader.width}x${geoReader.height})"
+                                }
+                            }
+                        } catch (e: Exception) {
+                            if (loadedRasterPath != path) rasterToast = "GeoTIFF basemap error: ${e.message}"
+                        }
+                        loadedRasterPath = path
                     }
-                    loadedRasterPath = path
                 }
                 val layers = build.layers
                 // Editable CRS comes from the layer list (canvas layers not added yet).

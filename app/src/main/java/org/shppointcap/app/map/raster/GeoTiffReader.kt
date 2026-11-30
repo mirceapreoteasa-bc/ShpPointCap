@@ -525,6 +525,24 @@ class GeoTiffReader(private val data: ByteArray) {
     }
 
     /**
+     * Compute the pixel window (minCol, minRow, maxCol, maxRow) for a given
+     * CRS bounding box (minX, minY, maxX, maxY). Clamps to image bounds.
+     */
+    fun viewportPixels(minX: Double, minY: Double, maxX: Double, maxY: Double): IntArray {
+        val (c0, r0) = crsToPixel(minX, maxY)  // top-left
+        // For max, subtract a tiny epsilon to avoid landing on the next pixel boundary
+        val (c1, r1) = crsToPixel(maxX - 1e-9, minY + 1e-9)  // bottom-right
+        val minCol = c0.coerceIn(0, (width - 1).coerceAtLeast(0))
+        val minRow = r0.coerceIn(0, (height - 1).coerceAtLeast(0))
+        val maxCol = c1.coerceIn(0, (width - 1).coerceAtLeast(0))
+        val maxRow = r1.coerceIn(0, (height - 1).coerceAtLeast(0))
+        return intArrayOf(
+            minOf(minCol, maxCol), minOf(minRow, maxRow),
+            maxOf(minCol, maxCol), maxOf(minRow, maxRow),
+        )
+    }
+
+    /**
      * Get the EPSG code. Falls back to .tfw/.prj sidecar if embedded keys are absent.
      * @param prjText optional .prj WKT text
      */

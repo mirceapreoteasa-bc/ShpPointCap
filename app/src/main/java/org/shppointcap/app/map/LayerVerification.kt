@@ -273,14 +273,26 @@ object LayerVerification {
                         message = "${a.name} is $labelA but ${b.name} is $labelB",
                     )
                 } else if (a.crsKind == Utm.Crs.UTM_METERS && a.utmZone != b.utmZone) {
-                    // Same CRS kind but different UTM zones → conflict
-                    conflicts += CrsConflict(
-                        layerA = a.name,
-                        layerB = b.name,
-                        crsA = labelA,
-                        crsB = labelB,
-                        message = "${a.name} is UTM Zone ${a.utmZone} but ${b.name} is UTM Zone ${b.utmZone}",
-                    )
+                    val zoneDiff = kotlin.math.abs(a.utmZone - b.utmZone)
+                    if (zoneDiff == 1) {
+                        // Adjacent zones: informational note, not a hard conflict
+                        conflicts += CrsConflict(
+                            layerA = a.name,
+                            layerB = b.name,
+                            crsA = labelA,
+                            crsB = labelB,
+                            message = "INFO: Auto-reprojecting ${a.name} (UTM Zone ${a.utmZone}) → working zone (UTM Zone ${b.utmZone}) — adjacent zone, no distortion expected",
+                        )
+                    } else {
+                        // Non-adjacent zones: hard conflict
+                        conflicts += CrsConflict(
+                            layerA = a.name,
+                            layerB = b.name,
+                            crsA = labelA,
+                            crsB = labelB,
+                            message = "${a.name} is UTM Zone ${a.utmZone} but ${b.name} is UTM Zone ${b.utmZone} (${zoneDiff} zones apart — significant distortion possible)",
+                        )
+                    }
                 }
             }
         }

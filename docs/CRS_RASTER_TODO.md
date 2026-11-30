@@ -126,7 +126,7 @@ Forward projection already handles it; zone detection and working zone logic nee
 **Dependency:** M2 (NTv2) for accurate conversion
 **Effort:** Medium
 
-### L7. Multi-Zone Project Support — L
+### L7. Multi-Zone Project Support — L ✅ DONE
 **What:** Allow a project to span multiple UTM zones without forcing a single working zone.
 Layers in different zones would be reprojected on-the-fly, with warnings at zone boundaries.
 **Where:** `MapActivity.kt` (working zone logic), `LayerStyle.kt` (per-layer zone)

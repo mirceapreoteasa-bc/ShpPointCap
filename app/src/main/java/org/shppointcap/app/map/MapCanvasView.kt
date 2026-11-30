@@ -39,6 +39,8 @@ class MapCanvasView @JvmOverloads constructor(
     ) {
         /** Working CRS; WGS84 layers are converted to UTM metres at load. */
         var crs: org.shppointcap.app.map.Utm.Crs = org.shppointcap.app.map.Utm.Crs.UTM_METERS
+        /** True if the layer is in the southern hemisphere (UTM false northing 10,000,000). */
+        var southern: Boolean = false
         enum class Kind { LINE, POINT, POLYGON }
         var file: String = name
         private var _visible: Boolean = true

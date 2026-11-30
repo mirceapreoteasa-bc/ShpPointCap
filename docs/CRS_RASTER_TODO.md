@@ -77,7 +77,7 @@ Avoids re-parsing .prj every session. Enables CRS conflict detection at load.
 **Dependency:** None (but large effort)
 **Effort:** Extra Large
 
-### M5. Southern Hemisphere UTM — S
+### M5. Southern Hemisphere UTM — S ✅ DONE
 **What:** Full support for southern hemisphere UTM (zone + 10,000,000 m northing).
 Forward projection already handles it; zone detection and working zone logic need updates.
 **Where:** `Utm.kt` (zone detection, working zone), `LayerVerification.kt` (bounds checks)

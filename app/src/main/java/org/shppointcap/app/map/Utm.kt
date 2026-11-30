@@ -74,13 +74,15 @@ object Utm {
      * Inverse Transverse Mercator: UTM -> WGS84 lat/lon. Needed to write back
      * layers whose native CRS is geographic (track.shp) and for GPX export.
      * Returns Pair(latDeg, lonDeg).
+     * @param southern true if the coordinates are in the southern hemisphere.
      */
-    fun utmToLatLon(easting: Double, northing: Double, zone: Int): Pair<Double, Double> {
+    fun utmToLatLon(easting: Double, northing: Double, zone: Int, southern: Boolean = false): Pair<Double, Double> {
+        val adjustedNorthing = if (southern) northing - 10000000.0 else northing
         val e2 = WGS84_F * (2 - WGS84_F)
         val e4 = e2 * e2
         val e6 = e4 * e2
         val x = easting - FALSE_E
-        val m = northing / K0
+        val m = adjustedNorthing / K0
         val mu = m / (WGS84_A * (1.0 - e2 / 4.0 - 3.0 * e4 / 64.0 - 5.0 * e6 / 256.0))
         val e1 = (1.0 - kotlin.math.sqrt(1.0 - e2)) / (1.0 + kotlin.math.sqrt(1.0 - e2))
         val phi1 = mu + (3.0 * e1 / 2.0 - 27.0 * e1 * e1 * e1 / 32.0) * kotlin.math.sin(2.0 * mu) +
@@ -114,7 +116,7 @@ object Utm {
      * a layer in zone 10 are both "UTM_METERS", but their eastings mean different
      * things, so treating them alike would draw one of them hundreds of kilometres out.
      */
-    data class LayerCrs(val kind: Crs, val utmZone: Int = 0)
+    data class LayerCrs(val kind: Crs, val utmZone: Int = 0, val southern: Boolean = false)
 
     /**
      * Classify a .prj and recover its UTM zone.
@@ -135,7 +137,10 @@ object Utm {
 
         val flat = t.uppercase().filter { it.isLetterOrDigit() }
 
-        utmZoneIn(flat)?.let { return LayerCrs(Crs.UTM_METERS, it) }
+        // Detect hemisphere from .prj text
+        val southern = isSouthernHemisphere(t)
+
+        utmZoneIn(flat)?.let { return LayerCrs(Crs.UTM_METERS, it, southern) }
 
         if (!t.contains("PROJCS") && (t.startsWith("GEOGCS") || t.contains("WGS_1984"))) {
             return LayerCrs(Crs.WGS84_DEGREES)
@@ -152,9 +157,9 @@ object Utm {
             val meridian = centralMeridian(t)
             if (meridian != null) {
                 val z = utmZoneForMeridian(meridian)
-                if (z in 1..60) return LayerCrs(Crs.UTM_METERS, z)
+                if (z in 1..60) return LayerCrs(Crs.UTM_METERS, z, isSouthernHemisphere(t))
             }
-            return LayerCrs(Crs.UTM_METERS, ASSUMED_ZONE)
+            return LayerCrs(Crs.UTM_METERS, ASSUMED_ZONE, isSouthernHemisphere(t))
         }
         return LayerCrs(Crs.OTHER)
     }
@@ -193,7 +198,10 @@ object Utm {
             4326 -> LayerCrs(Crs.WGS84_DEGREES)
             3005 -> LayerCrs(Crs.ALBERS)
             3857 -> null  // Web Mercator: not a shapefile CRS (raster only)
-            else -> zoneFromEpsg(epsg)?.let { LayerCrs(Crs.UTM_METERS, it) }
+            else -> zoneFromEpsg(epsg)?.let { zone ->
+                val southern = epsg in 32701..32760
+                LayerCrs(Crs.UTM_METERS, zone, southern)
+            }
         }
     }
 
@@ -212,6 +220,25 @@ object Utm {
 
     /** Backwards-compatible wrapper for callers that only need the kind. */
     fun classifyCrs(prjText: String?): Crs = classify(prjText).kind
+
+    /**
+     * Detect southern hemisphere from .prj text.
+     * Checks: zone name contains "S" or "South", or FALSE_NORTHING = 10000000.
+     */
+    fun isSouthernHemisphere(prjText: String?): Boolean {
+        if (prjText.isNullOrBlank()) return false
+        val t = prjText.uppercase()
+        // Check for "South" or " S" in zone names (e.g., "UTM Zone 10S", "Southern Hemisphere")
+        if (t.contains("SOUTH")) return true
+        // Check for zone name ending in S after a digit (e.g., "ZONE_10S", "Zone 10 S")
+        if (Regex("ZONE\\s*\\d+\\s*S\\b").containsMatchIn(t)) return true
+        if (Regex("\\d+\\s*S\\b").containsMatchIn(t)) return true
+        // Check FALSE_NORTHING = 10000000
+        val fnMatch = Regex("FALSE_NORTHING\"\\s*,\\s*(\\d+(?:\\.\\d+)?)", RegexOption.IGNORE_CASE).find(prjText)
+        val fn = fnMatch?.groupValues?.getOrNull(1)?.toDoubleOrNull()
+        if (fn != null && fn >= 9_000_000.0) return true
+        return false
+    }
 
     /** Central meridian degrees from PARAMETER["Central_Meridian",…], if present. */
     private fun centralMeridian(prj: String): Double? {

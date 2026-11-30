@@ -919,6 +919,7 @@ class MapActivity : AppCompatActivity() {
         shapes: List<ShpFormat.Shape>,
         crs: Utm.Crs,
         file: String?,
+        southern: Boolean = false,
     ): List<ShpFormat.Shape> {
         val zone = workingZone()
         return when (crs) {
@@ -955,24 +956,24 @@ class MapActivity : AppCompatActivity() {
      * Working-zone UTM metres → file-native coords for saves. Mirrors
      * [projectShapes]; UTM passes through.
      */
-    private fun unprojectPoint(e: Double, n: Double, crs: Utm.Crs, file: String?): DoubleArray {
+    private fun unprojectPoint(e: Double, n: Double, crs: Utm.Crs, file: String?, southern: Boolean = false): DoubleArray {
         val zone = workingZone()
         return when (crs) {
             Utm.Crs.WGS84_DEGREES -> {
-                val (lat, lon) = Utm.utmToLatLon(e, n, zone)
+                val (lat, lon) = Utm.utmToLatLon(e, n, zone, southern)
                 doubleArrayOf(lon, lat)
             }
             Utm.Crs.ALBERS -> {
                 val params = file?.let { prjFor(it) }?.let { Albers.params(it) }
                     ?: return doubleArrayOf(e, n)
-                val (lat, lon) = Utm.utmToLatLon(e, n, zone)
+                val (lat, lon) = Utm.utmToLatLon(e, n, zone, southern)
                 val (ae, an) = Albers.fromWgs84(lat, lon, params)
                 doubleArrayOf(ae, an)
             }
             Utm.Crs.LAMBERT -> {
                 val params = file?.let { prjFor(it) }?.let { Lambert.params(it) }
                     ?: return doubleArrayOf(e, n)
-                val (lat, lon) = Utm.utmToLatLon(e, n, zone)
+                val (lat, lon) = Utm.utmToLatLon(e, n, zone, southern)
                 val (le, ln) = Lambert.fromWgs84(lat, lon, params)
                 doubleArrayOf(le, ln)
             }
@@ -1064,7 +1065,8 @@ class MapActivity : AppCompatActivity() {
             }
             // Single-UTM-zone policy: non-UTM layers are skipped with a warning
             // instead of drawing garbage. Geographic (WGS84) layers convert.
-            val crs = Utm.classifyCrs(prjFor(f))
+            val layerCrs = Utm.classify(prjFor(f))
+            val crs = layerCrs.kind
             if (crs == Utm.Crs.OTHER) {
                 skipped.add(stem(f))
                 continue
@@ -1099,6 +1101,7 @@ class MapActivity : AppCompatActivity() {
             out.add(MapCanvasView.MapLayer(stem(f), color, 2f, kind, isEditable).apply {
                 file = f
                 this.crs = crs
+                this.southern = layerCrs.southern
                 applySpec(this, spec, kind)
             })
         }
@@ -1381,7 +1384,7 @@ class MapActivity : AppCompatActivity() {
                             else ShpFormat.readShp(bytes, x0, y0, x1, y1)
                         } catch (e: Exception) { emptyList() }
                         val shapes = if (geo) {
-                            projectShapes(raw, layer.crs, layer.file)
+                            projectShapes(raw, layer.crs, layer.file, layer.southern)
                                 .filterNot { it.xmax < x0 || it.xmin > x1 || it.ymax < y0 || it.ymin > y1 }
                         } else raw
                         val labelled = if (layer.labelField != null) {
@@ -1438,6 +1441,10 @@ class MapActivity : AppCompatActivity() {
         mapView.layers.firstOrNull { it.name.equals(editableName, true) }?.crs
             ?: Utm.Crs.UTM_METERS
 
+    private fun editableSouthern(): Boolean =
+        mapView.layers.firstOrNull { it.name.equals(editableName, true) }?.southern
+            ?: false
+
     /**
      * DBF label field for an editable file: POINTS.shp always uses Name/15
      * (crew rule, fits "motel_2027"/"parking10june"); other layers keep their
@@ -1466,7 +1473,7 @@ class MapActivity : AppCompatActivity() {
             ShpFormat.readShp(bytes ?: ByteArray(0), -1e18, -1e18, 1e18, 1e18)
         } catch (e: Exception) { emptyList() }
         // Geographic/conic editable layers edit in UTM metres on canvas.
-        val shapes = projectShapes(raw, crs, file)
+        val shapes = projectShapes(raw, crs, file, editableSouthern())
         val dbName = listFileFor(file, ".dbf")
         val db = if (dbName != null) mapDir.readFile(dbName) else null
         val (labelField, _) = labelFieldSpec(file)
@@ -1574,7 +1581,7 @@ class MapActivity : AppCompatActivity() {
         val file = shpFileFor(editableName)
         val crs = editableCrs()
         val outPts = pts.map { p ->
-            val c = unprojectPoint(p.e, p.n, crs, file)
+            val c = unprojectPoint(p.e, p.n, crs, file, editableSouthern())
             EditPoint(c[0], c[1], p.name)
         }
         val coords = outPts.map { doubleArrayOf(it.e, it.n) }
@@ -1847,7 +1854,7 @@ class MapActivity : AppCompatActivity() {
         if (bytes == null) { Toast.makeText(this, "Cannot read $file", Toast.LENGTH_LONG).show(); return }
         val raw = try { ShpFormat.readShp(bytes, -1e18, -1e18, 1e18, 1e18) } catch (e: Exception) { emptyList() }
         if (raw.isEmpty()) { Toast.makeText(this, "No features in ${settings.goToLayer}", Toast.LENGTH_SHORT).show(); return }
-        val shapes = projectShapes(raw, crs, file)
+        val shapes = projectShapes(raw, crs, file, editableSouthern())
         val labels = fieldLabels(file, settings.goToColumn)
         val items = shapes.mapIndexed { i, _ ->
             val l = labels.getOrNull(i)?.trim().orEmpty()
@@ -2000,7 +2007,7 @@ class MapActivity : AppCompatActivity() {
         } catch (e: Exception) { emptyList() }
         val parts = existing.flatMap { it.parts }.filter { it.size >= 2 }.toMutableList()
         val newPart: List<DoubleArray> = pts.map { p ->
-            unprojectPoint(p[0], p[1], crs, file)
+            unprojectPoint(p[0], p[1], crs, file, editableSouthern())
         }
         parts.add(newPart)
         var ok = writeMapFile("$layerName.shp", ShpFormat.buildPolylineShp(parts))
@@ -2048,7 +2055,7 @@ class MapActivity : AppCompatActivity() {
         val layer = mapView.layers.firstOrNull { it.name.equals(name, true) } ?: return
         val bytes = try { mapDir.readFile(file) } catch (e: Exception) { null } ?: return
         val shapes = try { ShpFormat.readShp(bytes, -1e18, -1e18, 1e18, 1e18) } catch (e: Exception) { emptyList() }
-        layer.shapes = projectShapes(shapes, layer.crs, file)
+        layer.shapes = projectShapes(shapes, layer.crs, file, layer.southern)
         loadViewport(true)
     }
 

@@ -30,6 +30,7 @@ object LayerStyle {
         val crsSouthern: Boolean? = null,
         val crsEpsg: Int? = null,
         val crsPrj: String? = null,
+        val crsLinearScale: Double? = null,
     )
 
     data class Entry(val file: String, val spec: LayerSpec?)
@@ -144,6 +145,7 @@ object LayerStyle {
                     crsSouthern = if (o.isNull("crsSouthern")) null else o.optBoolean("crsSouthern"),
                     crsEpsg = optNum(o, "crsEpsg")?.toInt(),
                     crsPrj = optStr(o, "crsPrj"),
+                    crsLinearScale = optNum(o, "crsLinearScale"),
                 ),
             )
         }
@@ -155,7 +157,7 @@ object LayerStyle {
         val kind = spec.crsKind?.let { k ->
             try { Utm.Crs.valueOf(k) } catch (e: Exception) { null }
         } ?: return null
-        return Utm.LayerCrs(kind, spec.crsZone ?: 0, spec.crsSouthern ?: false)
+        return Utm.LayerCrs(kind, spec.crsZone ?: 0, spec.crsSouthern ?: false, spec.crsLinearScale ?: 1.0)
     }
 
     /** Convert Utm.LayerCrs to LayerSpec CRS fields. */
@@ -166,6 +168,7 @@ object LayerStyle {
             crsSouthern = if (layerCrs.kind == Utm.Crs.UTM_METERS) layerCrs.southern else null,
             crsEpsg = epsg,
             crsPrj = prj,
+            crsLinearScale = layerCrs.linearScale,
         )
 
     /** Keep first occurrence per case-insensitive trimmed name. */
@@ -266,6 +269,7 @@ object LayerStyle {
                 if (s.crsSouthern != null) put("crsSouthern", s.crsSouthern) else put("crsSouthern", JSONObject.NULL)
                 if (s.crsEpsg != null) put("crsEpsg", s.crsEpsg) else put("crsEpsg", JSONObject.NULL)
                 if (s.crsPrj != null) put("crsPrj", s.crsPrj) else put("crsPrj", JSONObject.NULL)
+                if (s.crsLinearScale != null) put("crsLinearScale", s.crsLinearScale) else put("crsLinearScale", JSONObject.NULL)
             })
         }
         return arr

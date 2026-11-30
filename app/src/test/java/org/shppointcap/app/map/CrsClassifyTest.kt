@@ -95,4 +95,55 @@ class CrsClassifyTest {
         assertEquals(Utm.Crs.UTM_METERS, Utm.classifyCrs(utm))
         assertEquals(10, Utm.classify(utm).utmZone)
     }
+
+    @Test
+    fun detectLinearScaleMeters() {
+        val prj = "PROJCS[\"UTM\",UNIT[\"Meter\",1.0]]"
+        assertEquals(1.0, Utm.detectLinearScale(prj), 1e-9)
+    }
+
+    @Test
+    fun detectLinearScaleInternationalFoot() {
+        val prj = "PROJCS[\"StatePlane\",UNIT[\"Foot\",0.3048]]"
+        assertEquals(0.3048, Utm.detectLinearScale(prj), 1e-9)
+    }
+
+    @Test
+    fun detectLinearScaleUsSurveyFoot() {
+        val prj = "PROJCS[\"StatePlane\",UNIT[\"Foot_US\",0.3048006096012192]]"
+        assertEquals(0.3048006096012192, Utm.detectLinearScale(prj), 1e-12)
+    }
+
+    @Test
+    fun detectLinearScaleDistinguishesGeographicUnit() {
+        // Geographic UNIT["Degree", ...] should not be mistaken for linear
+        val prj = "GEOGCS[\"WGS 84\",UNIT[\"Degree\",0.0174532925199433]]"
+        assertEquals(1.0, Utm.detectLinearScale(prj), 1e-9)
+    }
+
+    @Test
+    fun detectLinearScaleFullPrj() {
+        val prj = "PROJCS[\"NAD_1983_StatePlane_Washington_North_FIPS_4601_Feet\"," +
+            "GEOGCS[\"GCS_North_American_1983\",DATUM[\"D_North_American_1983\"," +
+            "SPHEROID[\"GRS_1980\",6378137.0,298.257222101]],PRIMEM[\"Greenwich\",0.0]," +
+            "UNIT[\"Degree\",0.0174532925199433]],PROJECTION[\"Lambert_Conformal_Conic\"]," +
+            "PARAMETER[\"False_Easting\",500000.0],PARAMETER[\"False_Northing\",0.0]," +
+            "PARAMETER[\"Central_Meridian\",-120.8333333333333],PARAMETER[\"Standard_Parallel_1\",47.50]," +
+            "PARAMETER[\"Standard_Parallel_2\",48.7333333333333]," +
+            "PARAMETER[\"Latitude_Of_Origin\",47.0],UNIT[\"Foot_US\",0.3048006096012192]]"
+        assertEquals(0.3048006096012192, Utm.detectLinearScale(prj), 1e-12)
+    }
+
+    @Test
+    fun detectLinearScaleNull() {
+        assertEquals(1.0, Utm.detectLinearScale(null), 1e-9)
+        assertEquals(1.0, Utm.detectLinearScale(""), 1e-9)
+    }
+
+    @Test
+    fun classifyStoresLinearScale() {
+        val prj = "PROJCS[\"WGS_1984_UTM_Zone_10N\",GEOGCS[\"GCS_WGS_1984\"],PROJECTION[\"Transverse_Mercator\"],UNIT[\"Foot\",0.3048]]"
+        val lc = Utm.classify(prj)
+        assertEquals(0.3048, lc.linearScale, 1e-9)
+    }
 }

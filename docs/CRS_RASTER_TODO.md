@@ -108,7 +108,7 @@ Forward projection already handles it; zone detection and working zone logic nee
 **Dependency:** M4 (GeoTIFF reader)
 **Effort:** Large
 
-### L4. Feet as Linear Units — S
+### L4. Feet as Linear Units — S ✅ DONE
 **What:** Support shapefiles with coordinates in feet (US survey or international).
 **Where:** `Utm.classify()` (detect feet from .prj UNIT keyword), `projectShapes()` (convert)
 **Dependency:** None

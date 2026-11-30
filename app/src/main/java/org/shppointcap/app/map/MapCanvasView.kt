@@ -41,6 +41,8 @@ class MapCanvasView @JvmOverloads constructor(
         var crs: org.shppointcap.app.map.Utm.Crs = org.shppointcap.app.map.Utm.Crs.UTM_METERS
         /** True if the layer is in the southern hemisphere (UTM false northing 10,000,000). */
         var southern: Boolean = false
+        /** Linear unit scale factor to meters (1.0 = meters, 0.3048 = feet). */
+        var linearScale: Double = 1.0
         enum class Kind { LINE, POINT, POLYGON }
         var file: String = name
         private var _visible: Boolean = true

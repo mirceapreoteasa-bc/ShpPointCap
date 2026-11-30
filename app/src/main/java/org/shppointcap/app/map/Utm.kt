@@ -116,7 +116,7 @@ object Utm {
      * a layer in zone 10 are both "UTM_METERS", but their eastings mean different
      * things, so treating them alike would draw one of them hundreds of kilometres out.
      */
-    data class LayerCrs(val kind: Crs, val utmZone: Int = 0, val southern: Boolean = false)
+    data class LayerCrs(val kind: Crs, val utmZone: Int = 0, val southern: Boolean = false, val linearScale: Double = 1.0)
 
     /**
      * Classify a .prj and recover its UTM zone.
@@ -139,30 +139,32 @@ object Utm {
 
         // Detect hemisphere from .prj text
         val southern = isSouthernHemisphere(t)
+        val linearScale = detectLinearScale(t)
 
-        utmZoneIn(flat)?.let { return LayerCrs(Crs.UTM_METERS, it, southern) }
+        utmZoneIn(flat)?.let { return LayerCrs(Crs.UTM_METERS, it, southern, linearScale) }
 
         if (!t.contains("PROJCS") && (t.startsWith("GEOGCS") || t.contains("WGS_1984"))) {
             return LayerCrs(Crs.WGS84_DEGREES)
         }
         // Province-wide conic (VRI): drawn by reprojecting through WGS84.
-        if (flat.contains("ALBERS")) return LayerCrs(Crs.ALBERS)
+        if (flat.contains("ALBERS")) return LayerCrs(Crs.ALBERS, linearScale = detectLinearScale(t))
 
         // Lambert Conformal Conic (BC TRIM and other regional products).
-        if (flat.contains("LAMBERT")) return LayerCrs(Crs.LAMBERT)
+        if (flat.contains("LAMBERT")) return LayerCrs(Crs.LAMBERT, linearScale = detectLinearScale(t))
 
         // Web Mercator / Pseudo Mercator (EPSG:3857).
-        if (flat.contains("MERCATOR") && !flat.contains("TRANSVERSEMERCATOR")) return LayerCrs(Crs.MERCATOR)
+        if (flat.contains("MERCATOR") && !flat.contains("TRANSVERSEMERCATOR")) return LayerCrs(Crs.MERCATOR, linearScale = detectLinearScale(t))
 
         // A Transverse Mercator in metres with a usable central meridian is a UTM
         // zone even when the name does not say so.
         if (flat.contains("TRANSVERSEMERCATOR") && flat.contains("METER")) {
             val meridian = centralMeridian(t)
+            val scale = detectLinearScale(t)
             if (meridian != null) {
                 val z = utmZoneForMeridian(meridian)
-                if (z in 1..60) return LayerCrs(Crs.UTM_METERS, z, isSouthernHemisphere(t))
+                if (z in 1..60) return LayerCrs(Crs.UTM_METERS, z, isSouthernHemisphere(t), scale)
             }
-            return LayerCrs(Crs.UTM_METERS, ASSUMED_ZONE, isSouthernHemisphere(t))
+            return LayerCrs(Crs.UTM_METERS, ASSUMED_ZONE, isSouthernHemisphere(t), scale)
         }
         return LayerCrs(Crs.OTHER)
     }
@@ -241,6 +243,25 @@ object Utm {
         val fn = fnMatch?.groupValues?.getOrNull(1)?.toDoubleOrNull()
         if (fn != null && fn >= 9_000_000.0) return true
         return false
+    }
+
+    /**
+     * Detect the linear unit scale factor from .prj WKT text.
+     * Returns the conversion factor to meters (e.g., 0.3048 for feet).
+     * Distinguishes projected UNIT from geographic UNIT["Degree", ...].
+     */
+    fun detectLinearScale(prjText: String?): Double {
+        if (prjText.isNullOrBlank()) return 1.0
+        // Find the last UNIT[...] clause (the projected CRS unit, not the geographic one)
+        val matches = Regex("UNIT\\s*\\[\\s*\"([^\"]+)\"\\s*,\\s*([\\d.eE+-]+)\\s*\\]", RegexOption.IGNORE_CASE).findAll(prjText).toList()
+        if (matches.isEmpty()) return 1.0
+        // The last UNIT is the projected CRS unit
+        val lastMatch = matches.last()
+        val unitName = lastMatch.groupValues[1].trim().lowercase()
+        val factor = lastMatch.groupValues[2].toDoubleOrNull() ?: 1.0
+        // If it's degrees, it's a geographic unit, not linear
+        if (unitName.contains("degree") || unitName.contains("radian")) return 1.0
+        return factor
     }
 
     /** Central meridian degrees from PARAMETER["Central_Meridian",…], if present. */

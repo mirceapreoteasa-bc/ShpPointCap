@@ -30,7 +30,7 @@ BC uses Lambert for some mapping products (e.g., BC TRIM).
 **Dependency:** None (pure math)
 **Effort:** Medium (copy Albers structure, adjust constants)
 
-### H3. Raster CRS from .prj — S
+### H3. Raster CRS from .prj — S ✅ DONE
 **What:** Pass `prjText` to `RasterCrs.classify()` instead of `null` in `MapActivity`.
 Currently line ~1182 calls `RasterCrs.classify(reader.format, reader.metadata, null, workingZone())`.
 **Where:** `MapActivity.kt` (raster load section), `RasterCrs.kt`

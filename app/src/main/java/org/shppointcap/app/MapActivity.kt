@@ -1199,7 +1199,12 @@ class MapActivity : AppCompatActivity() {
                     if (reader == null) {
                         if (loadedRasterPath != path) rasterToast = "Raster basemap could not be opened"
                     } else {
-                        val crs = RasterCrs.classify(reader.format, reader.metadata, null, workingZone())
+                        // Try to get .prj text from config.crs or a sidecar .prj file
+                        val prjText = rasterConfig.crs ?: try {
+                            val prjPath = path.substringBeforeLast('.') + ".prj"
+                            java.io.File(prjPath).takeIf { it.exists() }?.readText()
+                        } catch (_: Exception) { null }
+                        val crs = RasterCrs.classify(reader.format, reader.metadata, prjText, workingZone())
                         if (crs != RasterCrs.WEB_MERCATOR) {
                             reader.close()
                             if (loadedRasterPath != path) rasterToast = "Raster basemap skipped: unclassifiable CRS"

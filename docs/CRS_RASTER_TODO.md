@@ -102,7 +102,7 @@ Forward projection already handles it; zone detection and working zone logic nee
 **Dependency:** M4 (GeoTIFF reader) or MBTiles reader extension
 **Effort:** Extra Large
 
-### L3. COG (Cloud Optimized GeoTIFF) Support — L
+### L3. COG (Cloud Optimized GeoTIFF) Support — L ✅ DONE
 **What:** Read COG files with HTTP range requests for on-demand tile loading.
 **Where:** New module `raster/cog/`
 **Dependency:** M4 (GeoTIFF reader)

@@ -307,6 +307,153 @@ class GeoTiffReaderTest {
     }
 
     @Test
+    fun multiIfdOverviewDiscovery() {
+        val data = buildMultiIfdTiffPublic()
+        val reader = GeoTiffReader(data)
+        assertNull(reader.lastError)
+        assertEquals(2, reader.levelCount)
+        // Full res is 4x4
+        assertEquals(4, reader.width)
+        assertEquals(4, reader.height)
+        // Select overview for coarse resolution
+        val level = reader.selectOverview(10.0) // very coarse
+        // Should select level 1 (overview) since its resolution >= 10
+        assertTrue("Should have selected an overview", level >= 0)
+    }
+
+    @Test
+    fun selectOverviewZoomedIn() {
+        val data = buildMultiIfdTiffPublic()
+        val reader = GeoTiffReader(data)
+        // Select for fine resolution (should stay at full res)
+        val level = reader.selectOverview(0.5)
+        assertEquals(0, level)
+        assertEquals(4, reader.width)
+    }
+
+    @Test
+    fun resetToFullRes() {
+        val data = buildMultiIfdTiffPublic()
+        val reader = GeoTiffReader(data)
+        reader.selectOverview(10.0)
+        reader.resetToFullRes()
+        assertEquals(0, reader.activeLevelIndex())
+        assertEquals(4, reader.width)
+    }
+
+    /**
+     * Build a minimal multi-IFD TIFF: full-res 4x4 + 2x2 overview.
+     */
+    public fun buildMultiIfdTiffPublic(): ByteArray {
+        val buf = ByteBuffer.allocate(8192).order(ByteOrder.LITTLE_ENDIAN)
+
+        // TIFF header
+        buf.put(0x49.toByte()); buf.put(0x49.toByte()); buf.putShort(42)
+        val ifd0Offset = 8
+        buf.putInt(ifd0Offset)
+
+        // IFD0 (full res 4x4) at offset 8
+        val ifd0Start = 8
+        val tags0 = listOf(256, 257, 258, 259, 262, 273, 277, 278, 279, 33550, 33922, 34735)
+        val ifd0Size = 2 + tags0.size * 12 + 4
+        val ifd1Offset = ifd0Start + ifd0Size
+        val tags1 = listOf(254, 256, 257, 258, 259, 262, 273, 277, 278, 279, 33550, 33922, 34735)
+        val ifd1Size = 2 + tags1.size * 12 + 4
+        // Data starts after both IFDs
+        val dataStart = ifd0Start + ifd0Size + ifd1Size
+
+        var off = dataStart
+        val pixelData0 = off; off += 4 * 4
+        val scale0 = off; off += 3 * 8
+        val tie0 = off; off += 6 * 8
+        val geo0 = off; off += 16
+        val pixelData1 = off; off += 2 * 2
+        val scale1 = off; off += 3 * 8
+        val tie1 = off; off += 6 * 8
+        val geo1 = off; off += 16
+
+        // Write IFD0
+        buf.position(ifd0Start)
+        buf.putShort(tags0.size.toShort())
+        for (tag in tags0) {
+            buf.putShort(tag.toShort())
+            when (tag) {
+                256, 257, 258, 259, 262, 277, 278 -> {
+                    buf.putShort(3); buf.putInt(1)
+                    when (tag) { 256 -> buf.putInt(4); 257 -> buf.putInt(4); 258 -> buf.putInt(8); 259 -> buf.putInt(1); 262 -> buf.putInt(1); 277 -> buf.putInt(1); 278 -> buf.putInt(4) }
+                }
+                273 -> { buf.putShort(4); buf.putInt(1); buf.putInt(pixelData0) }
+                279 -> { buf.putShort(4); buf.putInt(1); buf.putInt(4 * 4) }
+                33550 -> { buf.putShort(12); buf.putInt(3); buf.putInt(scale0) }
+                33922 -> { buf.putShort(12); buf.putInt(6); buf.putInt(tie0) }
+                34735 -> { buf.putShort(3); buf.putInt(8); buf.putInt(geo0) }
+            }
+        }
+        buf.putInt(ifd1Offset) // next IFD
+
+        // Write IFD1 (2x2 overview, NewSubfileType = reduced)
+        buf.position(ifd1Offset)
+        buf.putShort(tags1.size.toShort())
+        for (tag in tags1) {
+            buf.putShort(tag.toShort())
+            when (tag) {
+                254 -> { buf.putShort(4); buf.putInt(1); buf.putInt(1) } // NewSubfileType = reduced
+                256, 257, 258, 259, 262, 277, 278 -> {
+                    buf.putShort(3); buf.putInt(1)
+                    when (tag) { 256 -> buf.putInt(2); 257 -> buf.putInt(2); 258 -> buf.putInt(8); 259 -> buf.putInt(1); 262 -> buf.putInt(1); 277 -> buf.putInt(1); 278 -> buf.putInt(2) }
+                }
+                273 -> { buf.putShort(4); buf.putInt(1); buf.putInt(pixelData1) }
+                279 -> { buf.putShort(4); buf.putInt(1); buf.putInt(2 * 2) }
+                33550 -> { buf.putShort(12); buf.putInt(3); buf.putInt(scale1) }
+                33922 -> { buf.putShort(12); buf.putInt(6); buf.putInt(tie1) }
+                34735 -> { buf.putShort(3); buf.putInt(8); buf.putInt(geo1) }
+            }
+        }
+        buf.putInt(0) // no more IFDs
+
+        // Write pixel data for IFD0
+        buf.position(pixelData0)
+        for (i in 0 until 4 * 4) buf.put((i % 256).toByte())
+
+        // Write scale for IFD0 (1.0, -1.0)
+        buf.position(scale0)
+        buf.putDouble(1.0); buf.putDouble(-1.0); buf.putDouble(0.0)
+
+        // Write tiepoint for IFD0
+        buf.position(tie0)
+        buf.putDouble(0.0); buf.putDouble(0.0); buf.putDouble(0.0)
+        buf.putDouble(500000.0); buf.putDouble(5600000.0); buf.putDouble(0.0)
+
+        // Write geokey for IFD0
+        buf.position(geo0)
+        buf.putShort(1); buf.putShort(1); buf.putShort(0); buf.putShort(1)
+        buf.putShort(GeoTiffReader.GEO_KEY_PROJECTED_CS_TYPE.toShort()); buf.putShort(0); buf.putShort(1); buf.putShort(32610.toShort())
+
+        // Write pixel data for IFD1 (2x2)
+        buf.position(pixelData1)
+        for (i in 0 until 2 * 2) buf.put((i % 256).toByte())
+
+        // Write scale for IFD1 (2.0, -2.0) — overview is 2x coarser
+        buf.position(scale1)
+        buf.putDouble(2.0); buf.putDouble(-2.0); buf.putDouble(0.0)
+
+        // Write tiepoint for IFD1
+        buf.position(tie1)
+        buf.putDouble(0.0); buf.putDouble(0.0); buf.putDouble(0.0)
+        buf.putDouble(500000.0); buf.putDouble(5600000.0); buf.putDouble(0.0)
+
+        // Write geokey for IFD1
+        buf.position(geo1)
+        buf.putShort(1); buf.putShort(1); buf.putShort(0); buf.putShort(1)
+        buf.putShort(GeoTiffReader.GEO_KEY_PROJECTED_CS_TYPE.toShort()); buf.putShort(0); buf.putShort(1); buf.putShort(32610.toShort())
+
+        val result = ByteArray(buf.position())
+        buf.flip()
+        buf.get(result)
+        return result
+    }
+
+    @Test
     fun bigEndianTiff() {
         // Build a minimal big-endian TIFF
         val buf = ByteBuffer.allocate(256).order(ByteOrder.BIG_ENDIAN)

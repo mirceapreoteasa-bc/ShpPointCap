@@ -120,7 +120,7 @@ Forward projection already handles it; zone detection and working zone logic nee
 **Dependency:** H3 (raster CRS from .prj)
 **Effort:** Medium
 
-### L6. CRS Export / Reprojection on Save — M
+### L6. CRS Export / Reprojection on Save — M ✅ DONE
 **What:** Option to save edited shapefiles in a different CRS than the source.
 **Where:** `MapActivity.kt` (save logic), `unprojectPoint()`
 **Dependency:** M2 (NTv2) for accurate conversion

@@ -172,6 +172,14 @@ object Utm {
     /** Zone assumed for a layer with no readable .prj, matching historic behaviour. */
     const val ASSUMED_ZONE = 10
 
+    /** Generate ESRI WKT .prj text for a UTM layer. */
+    fun toWkt(zone: Int, southern: Boolean, linearScale: Double = 1.0): String {
+        val falseNorthing = if (southern) 10000000.0 else 0.0
+        val unit = if (linearScale != 1.0) "\"Foot\",$linearScale" else "\"Meter\",1.0"
+        val zoneSuffix = if (southern) "S" else "N"
+        return "PROJCS[\"WGS_1984_UTM_Zone_${zone}${zoneSuffix}\",GEOGCS[\"GCS_WGS_1984\",DATUM[\"D_WGS_1984\",SPHEROID[\"WGS_1984\",6378137.0,298.257223563]],PRIMEM[\"Greenwich\",0.0],UNIT[\"Degree\",0.0174532925199433]],PROJECTION[\"Transverse_Mercator\"],PARAMETER[\"False_Easting\",500000.0],PARAMETER[\"False_Northing\",$falseNorthing],PARAMETER[\"Central_Meridian\",${zone * 6 - 183}.0],PARAMETER[\"Scale_Factor\",0.9996],PARAMETER[\"Latitude_Of_Origin\",0.0],UNIT[$unit]]"
+    }
+
     /** EPSG code to a UTM zone, or null. Handles WGS84 (326xx/327xx) and NAD83 (269xx). */
     fun zoneFromEpsg(epsg: Int): Int? {
         if (epsg in 32601..32660) return epsg - 32600
@@ -262,6 +270,21 @@ object Utm {
         // If it's degrees, it's a geographic unit, not linear
         if (unitName.contains("degree") || unitName.contains("radian")) return 1.0
         return factor
+    }
+
+    /**
+     * Generate ESRI WKT .prj text for a given CRS.
+     * For Lambert, if originalPrj is provided, it is returned as-is.
+     */
+    fun toWkt(crs: Crs, zone: Int = 0, southern: Boolean = false, linearScale: Double = 1.0, originalPrj: String? = null, lambertParams: Lambert.Params? = null): String {
+        return when (crs) {
+            Crs.UTM_METERS -> toWkt(zone, southern, linearScale)
+            Crs.WGS84_DEGREES -> "GEOGCS[\"GCS_WGS_1984\",DATUM[\"D_WGS_1984\",SPHEROID[\"WGS_1984\",6378137.0,298.257223563]],PRIMEM[\"Greenwich\",0.0],UNIT[\"Degree\",0.0174532925199433]]"
+            Crs.ALBERS -> Albers.toWkt()
+            Crs.LAMBERT -> originalPrj ?: Lambert.toWkt(lambertParams)
+            Crs.MERCATOR -> Mercator.toWkt()
+            Crs.OTHER -> originalPrj ?: ""
+        }
     }
 
     /** Central meridian degrees from PARAMETER["Central_Meridian",…], if present. */
@@ -361,6 +384,9 @@ object Albers {
         return Math.toDegrees(phi) to Math.toDegrees(lambda)
     }
 
+    /** Generate ESRI WKT .prj text for BC Albers. */
+    fun toWkt(): String = "PROJCS[\"NAD_1983_BC_Environment_Albers\",GEOGCS[\"GCS_North_American_1983\",DATUM[\"D_North_American_1983\",SPHEROID[\"GRS_1980\",6378137.0,298.257222101]],PRIMEM[\"Greenwich\",0.0],UNIT[\"Degree\",0.0174532925199433]],PROJECTION[\"Albers\"],PARAMETER[\"False_Easting\",1000000.0],PARAMETER[\"False_Northing\",0.0],PARAMETER[\"Central_Meridian\",-126.0],PARAMETER[\"Standard_Parallel_1\",50.0],PARAMETER[\"Standard_Parallel_2\",58.5],PARAMETER[\"Latitude_Of_Origin\",45.0],UNIT[\"Meter\",1.0]]"
+
     /** (lat, lon) degrees → Albers metres. */
     fun fromWgs84(latDeg: Double, lonDeg: Double, p: Params): Pair<Double, Double> {
         val (nn, c, rho0, lon0) = consts(p)
@@ -431,6 +457,12 @@ object Lambert {
     }
 
     // ---- forward: (lat, lon) degrees → Lambert metres ----
+
+    /** Generate ESRI WKT .prj text for Lambert (preserves original if available). */
+    fun toWkt(p: Params? = null): String {
+        if (p == null) return "PROJCS[\"Lambert_Conformal_Conic\",GEOGCS[\"GCS_WGS_1984\",DATUM[\"D_WGS_1984\",SPHEROID[\"WGS_1984\",6378137.0,298.257223563]],PRIMEM[\"Greenwich\",0.0],UNIT[\"Degree\",0.0174532925199433]],PROJECTION[\"Lambert_Conformal_Conic\"],PARAMETER[\"False_Easting\",0.0],PARAMETER[\"False_Northing\",0.0],PARAMETER[\"Central_Meridian\",-95.0],PARAMETER[\"Standard_Parallel_1\",49.0],PARAMETER[\"Standard_Parallel_2\",77.0],PARAMETER[\"Latitude_Of_Origin\",49.0],UNIT[\"Meter\",1.0]]"
+        return "PROJCS[\"Lambert_Conformal_Conic\",GEOGCS[\"GCS_WGS_1984\",DATUM[\"D_WGS_1984\",SPHEROID[\"WGS_1984\",6378137.0,298.257223563]],PRIMEM[\"Greenwich\",0.0],UNIT[\"Degree\",0.0174532925199433]],PROJECTION[\"Lambert_Conformal_Conic\"],PARAMETER[\"False_Easting\",${p.fe}],PARAMETER[\"False_Northing\",${p.fn}],PARAMETER[\"Central_Meridian\",${p.lon0Deg}],PARAMETER[\"Standard_Parallel_1\",${p.lat1Deg}],PARAMETER[\"Standard_Parallel_2\",${p.lat2Deg}],PARAMETER[\"Latitude_Of_Origin\",${p.lat0Deg}],UNIT[\"Meter\",1.0]]"
+    }
 
     /** (lat, lon) degrees → Lambert metres. */
     fun fromWgs84(latDeg: Double, lonDeg: Double, p: Params): Pair<Double, Double> {
@@ -534,6 +566,9 @@ object Mercator {
 
     const val R = 6378137.0
     const val MAX_LAT = 85.05112878
+
+    /** Generate ESRI WKT .prj text for Web Mercator. */
+    fun toWkt(): String = "PROJCS[\"WGS_1984_Web_Mercator_Auxiliary_Sphere\",GEOGCS[\"GCS_WGS_1984\",DATUM[\"D_WGS_1984\",SPHEROID[\"WGS_1984\",6378137.0,298.257223563]],PRIMEM[\"Greenwich\",0.0],UNIT[\"Degree\",0.0174532925199433]],PROJECTION[\"Mercator_Auxiliary_Sphere\"],PARAMETER[\"False_Easting\",0.0],PARAMETER[\"False_Northing\",0.0],PARAMETER[\"Central_Meridian\",0.0],PARAMETER[\"Standard_Parallel_1\",0.0],PARAMETER[\"Auxiliary_Sphere_Type\",0.0],UNIT[\"Meter\",1.0]]"
 
     /** (lat, lon) degrees → Web Mercator metres. */
     fun fromWgs84(latDeg: Double, lonDeg: Double): Pair<Double, Double> {

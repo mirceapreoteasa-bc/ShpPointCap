@@ -332,6 +332,17 @@ class GeoTiffReaderTest {
     }
 
     @Test
+    fun decodeOverviewWindow() {
+        val data = buildMultiIfdTiffPublic()
+        val reader = GeoTiffReader(data)
+        reader.selectOverview(10.0) // select overview
+        val window = reader.decodeWindow(0, 0, 1, 1)
+        assertNotNull(window)
+        window!!
+        assertEquals(4, window.size) // 2x2 pixels * 1 byte
+    }
+
+    @Test
     fun resetToFullRes() {
         val data = buildMultiIfdTiffPublic()
         val reader = GeoTiffReader(data)

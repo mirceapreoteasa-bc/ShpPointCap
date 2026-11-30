@@ -107,7 +107,7 @@ object Utm {
     }
 
     /** Working CRS of a layer, from its .prj sidecar text (null = absent). */
-    enum class Crs { UTM_METERS, WGS84_DEGREES, ALBERS, LAMBERT, OTHER }
+    enum class Crs { UTM_METERS, WGS84_DEGREES, ALBERS, LAMBERT, MERCATOR, OTHER }
 
     /**
      * A layer's CRS, plus the UTM zone when it has one.
@@ -150,6 +150,9 @@ object Utm {
 
         // Lambert Conformal Conic (BC TRIM and other regional products).
         if (flat.contains("LAMBERT")) return LayerCrs(Crs.LAMBERT)
+
+        // Web Mercator / Pseudo Mercator (EPSG:3857).
+        if (flat.contains("MERCATOR") && !flat.contains("TRANSVERSEMERCATOR")) return LayerCrs(Crs.MERCATOR)
 
         // A Transverse Mercator in metres with a usable central meridian is a UTM
         // zone even when the name does not say so.
@@ -197,7 +200,7 @@ object Utm {
         return when (epsg) {
             4326 -> LayerCrs(Crs.WGS84_DEGREES)
             3005 -> LayerCrs(Crs.ALBERS)
-            3857 -> null  // Web Mercator: not a shapefile CRS (raster only)
+            3857 -> LayerCrs(Crs.MERCATOR)  // Web Mercator / Pseudo Mercator
             else -> zoneFromEpsg(epsg)?.let { zone ->
                 val southern = epsg in 32701..32760
                 LayerCrs(Crs.UTM_METERS, zone, southern)
@@ -498,5 +501,32 @@ object Lambert {
 
         val lambda = lambda0 + theta / n_const
         return Math.toDegrees(phi) to Math.toDegrees(lambda)
+    }
+}
+
+/**
+ * Web Mercator / Pseudo Mercator (EPSG:3857) on a sphere of radius R = 6378137.0 m.
+ * Used for web basemaps and some vector data. Latitudes are clamped to
+ * ±85.05112878° to prevent infinity at the poles.
+ */
+object Mercator {
+
+    const val R = 6378137.0
+    const val MAX_LAT = 85.05112878
+
+    /** (lat, lon) degrees → Web Mercator metres. */
+    fun fromWgs84(latDeg: Double, lonDeg: Double): Pair<Double, Double> {
+        val lat = latDeg.coerceIn(-MAX_LAT, MAX_LAT)
+        val lon = lonDeg
+        val x = Math.toRadians(lon) * R
+        val y = R * kotlin.math.ln(kotlin.math.tan(Math.PI / 4.0 + Math.toRadians(lat) / 2.0))
+        return x to y
+    }
+
+    /** Web Mercator metres → (lat, lon) degrees. */
+    fun toWgs84(x: Double, y: Double): Pair<Double, Double> {
+        val lon = Math.toDegrees(x / R)
+        val lat = Math.toDegrees(2.0 * kotlin.math.atan(kotlin.math.exp(y / R)) - Math.PI / 2.0)
+        return lat.coerceIn(-MAX_LAT, MAX_LAT) to lon
     }
 }

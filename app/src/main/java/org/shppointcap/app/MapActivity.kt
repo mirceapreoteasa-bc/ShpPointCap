@@ -27,6 +27,7 @@ import org.gcap.core.ShpAuxiliaryExporter
 import org.gcap.core.ShpFormat
 import org.shppointcap.app.map.Albers
 import org.shppointcap.app.map.Lambert
+import org.shppointcap.app.map.Mercator
 import org.shppointcap.app.map.FileMapDir
 import org.shppointcap.app.map.GpsQuality
 import org.shppointcap.app.map.LayerImport
@@ -948,6 +949,16 @@ class MapActivity : AppCompatActivity() {
                     })
                 }, zone)
             }
+            Utm.Crs.MERCATOR -> {
+                toUtm(shapes.map { s ->
+                    s.copy(parts = s.parts.map { part ->
+                        part.map { pt ->
+                            val (lat, lon) = Mercator.toWgs84(pt[0], pt[1])
+                            doubleArrayOf(lon, lat)
+                        }
+                    })
+                }, zone)
+            }
             else -> shapes
         }
     }
@@ -976,6 +987,11 @@ class MapActivity : AppCompatActivity() {
                 val (lat, lon) = Utm.utmToLatLon(e, n, zone, southern)
                 val (le, ln) = Lambert.fromWgs84(lat, lon, params)
                 doubleArrayOf(le, ln)
+            }
+            Utm.Crs.MERCATOR -> {
+                val (lat, lon) = Utm.utmToLatLon(e, n, zone, southern)
+                val (me, mn) = Mercator.fromWgs84(lat, lon)
+                doubleArrayOf(me, mn)
             }
             else -> doubleArrayOf(e, n)
         }

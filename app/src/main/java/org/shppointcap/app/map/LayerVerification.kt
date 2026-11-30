@@ -117,6 +117,7 @@ object LayerVerification {
                     Utm.Crs.WGS84_DEGREES -> x < WGS_LON_MIN || x > WGS_LON_MAX || y < WGS_LAT_MIN || y > WGS_LAT_MAX
                     Utm.Crs.ALBERS -> x < ALBERS_MIN || x > ALBERS_MAX || y < ALBERS_MIN || y > ALBERS_MAX
                     Utm.Crs.LAMBERT -> x < ALBERS_MIN || x > ALBERS_MAX || y < ALBERS_MIN || y > ALBERS_MAX
+                    Utm.Crs.MERCATOR -> x < -20037508.34 || x > 20037508.34 || y < -20037508.34 || y > 20037508.34
                     else -> false
                 }
                 if (oob) oobPts++
@@ -225,6 +226,7 @@ object LayerVerification {
         Utm.Crs.WGS84_DEGREES -> "WGS84 (lat/lon)"
         Utm.Crs.ALBERS -> "BC Albers"
         Utm.Crs.LAMBERT -> "Lambert Conformal Conic"
+        Utm.Crs.MERCATOR -> "Web Mercator"
         Utm.Crs.OTHER -> "Unknown CRS"
     }
 

@@ -940,6 +940,7 @@ class SettingsActivity : AppCompatActivity() {
                     Utm.Crs.WGS84_DEGREES -> "WGS84"
                     Utm.Crs.ALBERS -> "Albers"
                     Utm.Crs.LAMBERT -> "Lambert"
+                    Utm.Crs.MERCATOR -> "Web Mercator"
                     Utm.Crs.OTHER -> {
                         problems.add("unrecognized CRS — will be skipped")
                         "CRS?"

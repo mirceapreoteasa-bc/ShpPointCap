@@ -74,7 +74,7 @@ class CrsClassifyTest {
         assertEquals(Utm.LayerCrs(Utm.Crs.ALBERS), Utm.classifyEpsg(3005))
         assertEquals(Utm.LayerCrs(Utm.Crs.UTM_METERS, 10), Utm.classifyEpsg(32610))
         assertEquals(Utm.LayerCrs(Utm.Crs.UTM_METERS, 10), Utm.classifyEpsg(26910))
-        assertEquals(null, Utm.classifyEpsg(3857))
+        assertEquals(Utm.LayerCrs(Utm.Crs.MERCATOR), Utm.classifyEpsg(3857))
         assertEquals(null, Utm.classifyEpsg(99999))
     }
 

@@ -50,7 +50,7 @@ Currently line ~1182 calls `RasterCrs.classify(reader.format, reader.metadata, n
 
 ## MEDIUM PRIORITY (nice to have)
 
-### M1. Mercator Module for Shapefiles — M
+### M1. Mercator Module for Shapefiles — M ✅ DONE
 **What:** Allow Web Mercator (EPSG:3857) shapefiles. Currently classified as OTHER and skipped.
 **Where:** New `object Mercator` (or add to `Utm.kt`), following Albers pattern.
 **Includes:** Mercator↔WGS84 conversion, .prj parsing for Mercator.

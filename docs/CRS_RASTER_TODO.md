@@ -63,7 +63,7 @@ Currently line ~1182 calls `RasterCrs.classify(reader.format, reader.metadata, n
 **Dependency:** Requires embedding or downloading an NTv2 grid file (~5 MB for Canada).
 **Effort:** Large (grid file parsing + interpolation)
 
-### M3. Per-Layer CRS Tracking in Project File — M
+### M3. Per-Layer CRS Tracking in Project File — M ✅ DONE
 **What:** Store detected CRS (kind + zone) in `project.json` alongside layer list.
 Avoids re-parsing .prj every session. Enables CRS conflict detection at load.
 **Where:** `LayerStyle.kt` (add CRS fields to LayerSpec), `MapActivity.kt` (store on load)

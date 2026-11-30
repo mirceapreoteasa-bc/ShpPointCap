@@ -1081,7 +1081,8 @@ class MapActivity : AppCompatActivity() {
             }
             // Single-UTM-zone policy: non-UTM layers are skipped with a warning
             // instead of drawing garbage. Geographic (WGS84) layers convert.
-            val layerCrs = Utm.classify(prjFor(f))
+            // Use saved CRS override if present, otherwise read from .prj
+            val layerCrs = spec?.let { LayerStyle.toLayerCrs(it) } ?: Utm.classify(prjFor(f))
             val crs = layerCrs.kind
             if (crs == Utm.Crs.OTHER) {
                 skipped.add(stem(f))

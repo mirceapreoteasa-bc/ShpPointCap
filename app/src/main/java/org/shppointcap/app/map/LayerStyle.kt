@@ -24,6 +24,12 @@ object LayerStyle {
         val sizeDp: Float? = null,
         val labelField: String? = null,
         val labelSizeSp: Float? = null,
+        // CRS tracking fields (M3). Null means "not set — fall back to .prj sidecar".
+        val crsKind: String? = null,
+        val crsZone: Int? = null,
+        val crsSouthern: Boolean? = null,
+        val crsEpsg: Int? = null,
+        val crsPrj: String? = null,
     )
 
     data class Entry(val file: String, val spec: LayerSpec?)
@@ -133,11 +139,34 @@ object LayerStyle {
                     sizeDp = optNum(o, "size")?.toFloat(),
                     labelField = optStr(o, "label"),
                     labelSizeSp = optNum(o, "labelSize")?.toFloat(),
+                    crsKind = optStr(o, "crsKind"),
+                    crsZone = optNum(o, "crsZone")?.toInt(),
+                    crsSouthern = if (o.isNull("crsSouthern")) null else o.optBoolean("crsSouthern"),
+                    crsEpsg = optNum(o, "crsEpsg")?.toInt(),
+                    crsPrj = optStr(o, "crsPrj"),
                 ),
             )
         }
         return out
     }
+
+    /** Convert LayerSpec CRS fields to Utm.LayerCrs. Returns null if not set. */
+    fun toLayerCrs(spec: LayerSpec): Utm.LayerCrs? {
+        val kind = spec.crsKind?.let { k ->
+            try { Utm.Crs.valueOf(k) } catch (e: Exception) { null }
+        } ?: return null
+        return Utm.LayerCrs(kind, spec.crsZone ?: 0, spec.crsSouthern ?: false)
+    }
+
+    /** Convert Utm.LayerCrs to LayerSpec CRS fields. */
+    fun withCrs(spec: LayerSpec, layerCrs: Utm.LayerCrs, epsg: Int? = null, prj: String? = null): LayerSpec =
+        spec.copy(
+            crsKind = layerCrs.kind.name,
+            crsZone = if (layerCrs.kind == Utm.Crs.UTM_METERS) layerCrs.utmZone else null,
+            crsSouthern = if (layerCrs.kind == Utm.Crs.UTM_METERS) layerCrs.southern else null,
+            crsEpsg = epsg,
+            crsPrj = prj,
+        )
 
     /** Keep first occurrence per case-insensitive trimmed name. */
     fun dedupeSpecs(specs: List<LayerSpec>): List<LayerSpec> {
@@ -232,6 +261,11 @@ object LayerStyle {
                 if (s.sizeDp != null) put("size", s.sizeDp.toDouble()) else put("size", JSONObject.NULL)
                 put("label", s.labelField ?: "")
                 if (s.labelSizeSp != null) put("labelSize", s.labelSizeSp.toDouble()) else put("labelSize", JSONObject.NULL)
+                if (s.crsKind != null) put("crsKind", s.crsKind) else put("crsKind", JSONObject.NULL)
+                if (s.crsZone != null) put("crsZone", s.crsZone) else put("crsZone", JSONObject.NULL)
+                if (s.crsSouthern != null) put("crsSouthern", s.crsSouthern) else put("crsSouthern", JSONObject.NULL)
+                if (s.crsEpsg != null) put("crsEpsg", s.crsEpsg) else put("crsEpsg", JSONObject.NULL)
+                if (s.crsPrj != null) put("crsPrj", s.crsPrj) else put("crsPrj", JSONObject.NULL)
             })
         }
         return arr

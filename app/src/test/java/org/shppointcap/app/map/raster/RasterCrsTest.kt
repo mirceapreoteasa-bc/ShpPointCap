@@ -33,4 +33,18 @@ class RasterCrsTest {
         val crs = RasterCrs.classify("png", md, null, 11)
         assertEquals(RasterCrs.UTM_MISMATCH, crs)
     }
+
+    @Test
+    fun utmMismatchFromNad83EpsgCode() {
+        val md = mapOf("srs" to "EPSG:26910")
+        val crs = RasterCrs.classify("png", md, null, 11)
+        assertEquals(RasterCrs.UTM_MISMATCH, crs)
+    }
+
+    @Test
+    fun webMercatorFor3857InPrjText() {
+        val prj = "PROJCS[\"WGS_1984_Web_Mercator_Auxiliary_Sphere\",AUTHORITY[\"EPSG\",\"3857\"]]"
+        val crs = RasterCrs.classify("png", emptyMap(), prj, 10)
+        assertEquals(RasterCrs.WEB_MERCATOR, crs)
+    }
 }

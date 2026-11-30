@@ -30,6 +30,10 @@ human_verification:
   - test: "Settings threshold and integrity manifest"
     expected: "Changing the GPS accuracy threshold in Settings persists to project.json; 'Write integrity manifest' produces integrity.json with SHA-256 and size for each layer file."
     why_human: "Settings UI and file I/O on device storage need verification."
+audit_acknowledged:
+  milestone: v1.0
+  at: 2026-11-23
+  status: human_needed
 ---
 
 # Phase 5: GPS Quality & Data-Quality Gates Verification Report

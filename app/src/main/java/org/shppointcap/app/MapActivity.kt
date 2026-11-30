@@ -311,8 +311,27 @@ class MapActivity : AppCompatActivity() {
                 .show()
         }
 
+        supportActionBar?.hide()
         val root = LinearLayout(this).apply { setPadding(4, 4, 4, 4) }
         rootLayout = root
+
+        // ---- title row: app name, yellow on dark blue, 70% height ------------
+        val titleRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setBackgroundColor(Palette.TITLE_FILL)
+            gravity = android.view.Gravity.CENTER_VERTICAL
+        }
+        val titleText = TextView(this).apply {
+            text = getString(R.string.app_name)
+            setTextColor(Palette.TITLE_TEXT)
+            textSize = 18f
+            setTypeface(null, android.graphics.Typeface.BOLD)
+            setPadding(8, 2, 8, 2)
+        }
+        titleRow.addView(titleText, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        val titleParams = LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, 0, 0.7f)
 
         // ---- title row: the app name only (the action bar; spec row 1) -------
 
@@ -379,12 +398,15 @@ class MapActivity : AppCompatActivity() {
                         .apply { setMargins(2, 1, 2, 1) },
                 )
             }
+            // Last row (Zoom IN / Zoom OUT) gets 120% height for easier tapping.
+            val rowWeight = if (r == labels.lastIndex) 1.2f else 1f
             grid.addView(row, LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, rowWeight))
         }
         // The grid lives in a left column that relayout() parents either above
         // the map (portrait) or beside it (landscape).
         val left = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        left.addView(titleRow, titleParams)
         left.addView(grid, LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
         leftPanel = left
@@ -528,28 +550,38 @@ class MapActivity : AppCompatActivity() {
             setAutoSizeTextTypeUniformWithConfiguration(8, 22, 1, android.util.TypedValue.COMPLEX_UNIT_SP)
             setPadding(2, 2, 2, 2)
             setTextColor(
-                when {
-                    // Add_Point is the one button a crew reaches for in a hurry, often
-                    // with wet or gloved hands. Red on dark blue reads as "the one to
-                    // press" from further away than yellow does.
-                    t == "Add_Point" -> Palette.ADD_POINT_TEXT
+                when (t) {
+                    "Add_Point" -> Palette.ADD_POINT_TEXT
+                    "Delete_Point" -> Palette.DELETE_TEXT
+                    "Start_MAP", "Start Editing", "Record track" -> Palette.START_TEXT
+                    "Settings", "Layer settings" -> Palette.SETTINGS_TEXT
+                    "Undo last edit" -> Palette.UNDO_TEXT
                     else -> Palette.ACTION_TEXT
                 }
             )
             background = android.graphics.drawable.GradientDrawable().apply {
                 cornerRadius = (4 * d).toInt().toFloat()
                 val w = (2 * d).toInt().coerceAtLeast(2)
-                when {
-                    t == "Add_Point" -> {
+                when (t) {
+                    "Add_Point" -> {
                         setColor(Palette.ADD_POINT_FILL); setStroke(w, Palette.ADD_POINT_BORDER)
                     }
-                    t in COMMAND_BUTTONS -> {
+                    "Delete_Point" -> {
+                        setColor(Palette.DELETE_FILL); setStroke(w, Palette.DELETE_BORDER)
+                    }
+                    "Start_MAP", "Start Editing", "Record track" -> {
+                        setColor(Palette.START_FILL); setStroke(w, Palette.START_BORDER)
+                    }
+                    "Settings", "Layer settings" -> {
+                        setColor(Palette.SETTINGS_FILL); setStroke(w, Palette.SETTINGS_BORDER)
+                    }
+                    "Undo last edit" -> {
+                        setColor(Palette.UNDO_FILL); setStroke(w, Palette.UNDO_BORDER)
+                    }
+                    in COMMAND_BUTTONS -> {
                         setColor(Palette.COMMAND_FILL); setStroke(w, Palette.COMMAND_BORDER)
                     }
                     // Everything else is an action: yellow on black with a red border.
-                    // No button is greyed out for being unavailable at launch - eleven of
-                    // them were, and a screen of grey buttons reads as broken rather than
-                    // as "not yet". Each one says plainly when it has nothing to act on.
                     else -> {
                         setColor(Palette.ACTION_FILL); setStroke(w, Palette.ACTION_BORDER)
                     }

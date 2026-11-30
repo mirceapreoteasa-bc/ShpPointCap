@@ -44,7 +44,31 @@ object Palette {
     /** Add_Point: red on dark blue, so the one button used in a hurry stands out. */
     const val ADD_POINT_FILL = 0xFFC62828.toInt()
     const val ADD_POINT_BORDER = 0xFFFFD54F.toInt()
-    const val ADD_POINT_TEXT = 0xFF10233F.toInt()
+    const val ADD_POINT_TEXT = 0xFFFFFFFF.toInt()
+
+    /** Start_MAP, Start Editing, Record track: light green (lime). */
+    const val START_FILL = 0xFFC5E1A5.toInt()
+    const val START_BORDER = 0xFF558B2F.toInt()
+    const val START_TEXT = 0xFF000000.toInt()
+
+    /** Settings, Layer settings: light blue. */
+    const val SETTINGS_FILL = 0xFF90CAF9.toInt()
+    const val SETTINGS_BORDER = 0xFF1565C0.toInt()
+    const val SETTINGS_TEXT = 0xFF000000.toInt()
+
+    /** Delete point: yellow text on red background. */
+    const val DELETE_FILL = 0xFFD32F2F.toInt()
+    const val DELETE_BORDER = 0xFFB71C1C.toInt()
+    const val DELETE_TEXT = 0xFFFFD400.toInt()
+
+    /** Undo last edit: light rose (light red). */
+    const val UNDO_FILL = 0xFFF48FB1.toInt()
+    const val UNDO_BORDER = 0xFFC2185B.toInt()
+    const val UNDO_TEXT = 0xFF000000.toInt()
+
+    /** App name row: yellow text on dark blue. */
+    const val TITLE_FILL = 0xFF10314F.toInt()
+    const val TITLE_TEXT = 0xFFFFD54F.toInt()
 
     const val NAV_FILL = 0xFFA5D6A7.toInt()
     const val NAV_BORDER = 0xFF1565C0.toInt()

@@ -126,6 +126,13 @@ object Utm {
     fun classify(prjText: String?): LayerCrs {
         if (prjText.isNullOrBlank()) return LayerCrs(Crs.UTM_METERS, ASSUMED_ZONE)
         val t = prjText.trim()
+
+        // Check for EPSG codes first (e.g., "EPSG:4326", "EPSG 32610")
+        val epsg = epsgCodeFromText(t)
+        if (epsg != null) {
+            classifyEpsg(epsg)?.let { return it }
+        }
+
         val flat = t.uppercase().filter { it.isLetterOrDigit() }
 
         utmZoneIn(flat)?.let { return LayerCrs(Crs.UTM_METERS, it) }
@@ -152,11 +159,39 @@ object Utm {
     /** Zone assumed for a layer with no readable .prj, matching historic behaviour. */
     const val ASSUMED_ZONE = 10
 
-    /** EPSG code 326xx/327xx (north/south) to a UTM zone, or null. */
+    /** EPSG code to a UTM zone, or null. Handles WGS84 (326xx/327xx) and NAD83 (269xx). */
     fun zoneFromEpsg(epsg: Int): Int? {
         if (epsg in 32601..32660) return epsg - 32600
         if (epsg in 32701..32760) return epsg - 32700
+        if (epsg in 26901..26960) return epsg - 26900
         return null
+    }
+
+    /**
+     * Extract an EPSG code from text (e.g., "EPSG:4326" or "EPSG 32610").
+     * Returns the integer code, or null if none found.
+     */
+    fun epsgCodeFromText(text: String?): Int? {
+        if (text.isNullOrBlank()) return null
+        // Handle "EPSG:4326", "EPSG 3005", "EPSG","32610" (WKT AUTHORITY format)
+        var m = Regex("EPSG\\s*[: ]?\\s*(\\d{4,5})", RegexOption.IGNORE_CASE).find(text)
+        if (m != null) return m.groupValues[1].toIntOrNull()
+        m = Regex("EPSG\\s*[\",]+\\s*(\\d{4,5})", RegexOption.IGNORE_CASE).find(text)
+        if (m != null) return m.groupValues[1].toIntOrNull()
+        return null
+    }
+
+    /**
+     * Classify a CRS from an EPSG code.
+     * Returns LayerCrs with appropriate kind and zone, or null if unrecognized.
+     */
+    fun classifyEpsg(epsg: Int): LayerCrs? {
+        return when (epsg) {
+            4326 -> LayerCrs(Crs.WGS84_DEGREES)
+            3005 -> LayerCrs(Crs.ALBERS)
+            3857 -> null  // Web Mercator: not a shapefile CRS (raster only)
+            else -> zoneFromEpsg(epsg)?.let { LayerCrs(Crs.UTM_METERS, it) }
+        }
     }
 
     private val ZONE_N = Regex("(?:UTM_?ZONE|UTM|ZONE)(\\d{1,2})N?")

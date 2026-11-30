@@ -88,7 +88,10 @@ enum class RasterCrs {
 
         private fun zoneFromEpsgString(s: String?): Int? {
             if (s == null) return null
-            val m = Regex("EPSG\\s*[: ]?\\s*32[67](\\d{2})", RegexOption.IGNORE_CASE).find(s)
+            // WGS84 UTM (326xx/327xx) and NAD83 UTM (269xx)
+            var m = Regex("EPSG\\s*[: ]?\\s*32[67](\\d{2})", RegexOption.IGNORE_CASE).find(s)
+            if (m != null) return m.groupValues[1].toIntOrNull()?.let { if (it == 0) null else it }
+            m = Regex("EPSG\\s*[: ]?\\s*269(\\d{2})", RegexOption.IGNORE_CASE).find(s)
             if (m != null) return m.groupValues[1].toIntOrNull()?.let { if (it == 0) null else it }
             return null
         }

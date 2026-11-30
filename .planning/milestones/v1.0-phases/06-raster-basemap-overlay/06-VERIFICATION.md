@@ -58,6 +58,10 @@ human_verification:
   - test: "Settings raster configuration"
     expected: "Toggle, SAF pick, off-thread cache copy, and persistence work; GeoTIFF shows conversion toast."
     why_human: "UI flow and file I/O need on-device verification."
+audit_acknowledged:
+  milestone: v1.0
+  at: 2026-11-23
+  status: human_needed
 ---
 
 # Phase 6: Raster Basemap Overlay Verification Report

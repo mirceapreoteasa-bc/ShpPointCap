@@ -6,38 +6,38 @@
     {
       "number": "1",
       "name": "Verification Foundation",
-      "status": "pending"
+      "status": "complete"
     },
     {
       "number": "2",
       "name": "Completeness & Accuracy Verification Report",
-      "status": "pending"
+      "status": "complete"
     },
     {
       "number": "3",
       "name": "Security & Permission Hardening",
-      "status": "pending"
+      "status": "complete"
     },
     {
       "number": "4",
       "name": "Problem-Layer Healing",
-      "status": "pending"
+      "status": "complete"
     },
     {
       "number": "5",
       "name": "GPS Quality & Data-Quality Gates",
-      "status": "pending"
+      "status": "in_progress"
     },
     {
       "number": "6",
       "name": "Raster Basemap Overlay",
-      "status": "pending"
+      "status": "in_progress"
     }
   ],
   "next": {
-    "command": "/gsd-progress --next",
-    "label": "Advance to the next step",
-    "reason": "Phase 1 of 6 · 17% · executing"
+    "command": "/gsd-progress",
+    "label": "Show progress",
+    "reason": "Unsure of state — showing progress"
   },
-  "updated_at": "2026-11-21T03:01:31.486Z"
+  "updated_at": "2026-11-24T02:25:18.043Z"
 }

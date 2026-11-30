@@ -815,7 +815,8 @@ class SettingsActivity : AppCompatActivity() {
                 emptyList<LayerVerification.LayerInput>()
             }
             val report = LayerVerification.scan(inputs)
-            runOnUiThread { showDataVerificationDialog(report) }
+            val conflicts = LayerVerification.detectConflicts(inputs, null, null)
+            runOnUiThread { showDataVerificationDialog(report, conflicts) }
         }.start()
     }
 
@@ -839,11 +840,18 @@ class SettingsActivity : AppCompatActivity() {
         return null
     }
 
-    private fun showDataVerificationDialog(report: LayerVerification.ScanReport) {
+    private fun showDataVerificationDialog(report: LayerVerification.ScanReport, conflicts: List<LayerVerification.CrsConflict> = emptyList()) {
         val sb = StringBuilder()
         sb.append("Layers: ${report.layerCount}  OK: ${report.okLayers}  Issues: ${report.issueLayers}\n")
         if (report.workingZone != null) sb.append("Working zone: ${report.workingZone}\n")
         sb.append("\n")
+        if (conflicts.isNotEmpty()) {
+            sb.append("=== CRS CONFLICTS ===\n")
+            for (c in conflicts) {
+                sb.append("[!!] ${c.message}\n")
+            }
+            sb.append("\n")
+        }
         for (lr in report.layers) {
             sb.append("${if (lr.ok) "[OK]" else "[!!]"} ${lr.name} (${lr.crsKind}, zone ${lr.utmZone}, ${lr.recordCount} recs)\n")
             if (lr.issues.isEmpty()) {

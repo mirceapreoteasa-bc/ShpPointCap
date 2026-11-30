@@ -1238,6 +1238,15 @@ class MapActivity : AppCompatActivity() {
                             Toast.LENGTH_LONG,
                         ).show()
                     }
+                    // CRS conflict check
+                    val crsKinds = build.layers.map { it.crs }.distinct()
+                    if (crsKinds.size > 1) {
+                        Toast.makeText(
+                            this,
+                            "CRS conflict: layers use different projections (${crsKinds.joinToString()})",
+                            Toast.LENGTH_LONG,
+                        ).show()
+                    }
                     for (d in layers) {
                         val f = shpFileFor(d.name)
                         if (f == null) {

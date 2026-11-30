@@ -1,6 +1,7 @@
 package org.shppointcap.app.map
 
 import org.gcap.core.ShpFormat
+import org.shppointcap.app.map.raster.RasterCrs
 import kotlin.math.abs
 
 /**
@@ -201,5 +202,114 @@ object LayerVerification {
             reports.firstOrNull { it.visible }?.utmZone
         }
         return ScanReport(reports, workingZone)
+    }
+
+    // ---- CRS conflict detection (H4) ----------------------------------------
+
+    /**
+     * A CRS conflict between two layers (or a layer and a raster).
+     */
+    data class CrsConflict(
+        val layerA: String,
+        val layerB: String,
+        val crsA: String,
+        val crsB: String,
+        val message: String,
+    )
+
+    /**
+     * Human-readable CRS description for a layer report.
+     */
+    fun crsLabel(kind: Utm.Crs, zone: Int): String = when (kind) {
+        Utm.Crs.UTM_METERS -> "UTM Zone $zone"
+        Utm.Crs.WGS84_DEGREES -> "WGS84 (lat/lon)"
+        Utm.Crs.ALBERS -> "BC Albers"
+        Utm.Crs.LAMBERT -> "Lambert Conformal Conic"
+        Utm.Crs.OTHER -> "Unknown CRS"
+    }
+
+    /**
+     * Human-readable CRS description for a raster.
+     */
+    fun rasterCrsLabel(crs: RasterCrs): String = when (crs) {
+        RasterCrs.WEB_MERCATOR -> "Web Mercator (EPSG:3857)"
+        RasterCrs.UTM_MISMATCH -> "UTM (zone mismatch)"
+        RasterCrs.UNKNOWN -> "Unknown CRS"
+    }
+
+    /**
+     * Detect CRS conflicts among visible layers and optionally a raster basemap.
+     *
+     * Returns a list of conflicts. Empty list means no conflicts.
+     * Each conflict clearly states which layers disagree and their CRS/zone.
+     */
+    fun detectConflicts(
+        layers: List<LayerInput>,
+        rasterCrs: RasterCrs? = null,
+        rasterName: String? = null,
+    ): List<CrsConflict> {
+        val conflicts = mutableListOf<CrsConflict>()
+        val reports = layers.map { inspectLayer(it.name, it.visible, it.prjText, it.shpBytes, it.dbfBytes) }
+        val visibleReports = reports.filter { it.visible }
+
+        // Check all pairs of visible vector layers
+        for (i in visibleReports.indices) {
+            for (j in i + 1 until visibleReports.size) {
+                val a = visibleReports[i]
+                val b = visibleReports[j]
+                val labelA = crsLabel(a.crsKind, a.utmZone)
+                val labelB = crsLabel(b.crsKind, b.utmZone)
+
+                // Different CRS kinds → conflict
+                if (a.crsKind != b.crsKind) {
+                    conflicts += CrsConflict(
+                        layerA = a.name,
+                        layerB = b.name,
+                        crsA = labelA,
+                        crsB = labelB,
+                        message = "${a.name} is $labelA but ${b.name} is $labelB",
+                    )
+                } else if (a.crsKind == Utm.Crs.UTM_METERS && a.utmZone != b.utmZone) {
+                    // Same CRS kind but different UTM zones → conflict
+                    conflicts += CrsConflict(
+                        layerA = a.name,
+                        layerB = b.name,
+                        crsA = labelA,
+                        crsB = labelB,
+                        message = "${a.name} is UTM Zone ${a.utmZone} but ${b.name} is UTM Zone ${b.utmZone}",
+                    )
+                }
+            }
+        }
+
+        // Check raster vs vector layers
+        if (rasterCrs != null && rasterName != null && visibleReports.isNotEmpty()) {
+            when (rasterCrs) {
+                RasterCrs.UTM_MISMATCH -> {
+                    val workingZone = visibleReports.firstOrNull { it.crsKind == Utm.Crs.UTM_METERS }?.utmZone
+                    conflicts += CrsConflict(
+                        layerA = rasterName,
+                        layerB = visibleReports.firstOrNull()?.name ?: "vector layers",
+                        crsA = "UTM (zone mismatch)",
+                        crsB = workingZone?.let { "UTM Zone $it" } ?: "Unknown",
+                        message = "Raster basemap $rasterName is in a different UTM zone than the vector layers (working zone ${workingZone ?: "?"})",
+                    )
+                }
+                RasterCrs.UNKNOWN -> {
+                    conflicts += CrsConflict(
+                        layerA = rasterName,
+                        layerB = visibleReports.firstOrNull()?.name ?: "vector layers",
+                        crsA = "Unknown CRS",
+                        crsB = crsLabel(visibleReports.first().crsKind, visibleReports.first().utmZone),
+                        message = "Raster basemap $rasterName has an unrecognized CRS",
+                    )
+                }
+                RasterCrs.WEB_MERCATOR -> {
+                    // Web Mercator is expected for rasters — no conflict
+                }
+            }
+        }
+
+        return conflicts
     }
 }

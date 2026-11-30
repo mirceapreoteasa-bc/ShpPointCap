@@ -37,7 +37,7 @@ Currently line ~1182 calls `RasterCrs.classify(reader.format, reader.metadata, n
 **Dependency:** None
 **Effort:** Small (pass the .prj text if available from the archive or sidecar)
 
-### H4. CRS Conflict Warnings — M
+### H4. CRS Conflict Warnings — M ✅ DONE
 **What:** At project load, warn the user when:
 - Layers have different UTM zones
 - Layers have different CRS types (UTM vs Albers vs WGS84)

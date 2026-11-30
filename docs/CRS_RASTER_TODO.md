@@ -70,7 +70,7 @@ Avoids re-parsing .prj every session. Enables CRS conflict detection at load.
 **Dependency:** H4 (conflict warnings)
 **Effort:** Medium
 
-### M4. GeoTIFF Reader — XL
+### M4. GeoTIFF Reader — XL ✅ DONE
 **What:** Read georeferenced TIFF files directly (no offline conversion to MBTiles).
 **Includes:** TIFF header parsing, geotransform extraction, tile reading, multi-band support.
 **Where:** New package `raster/geotiff/`

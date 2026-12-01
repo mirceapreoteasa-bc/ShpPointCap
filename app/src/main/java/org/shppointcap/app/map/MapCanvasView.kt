@@ -290,10 +290,10 @@ class MapCanvasView @JvmOverloads constructor(
 
     fun windowMeters(): Pair<Double, Double> {
         val k = scaleDenominator / 10000.0
-        // Keep square pixels: derive height extent from width extent using the
-        // actual canvas aspect ratio so the map is not stretched north-south.
+        val safeW = width.coerceAtLeast(1)
+        val safeH = height.coerceAtLeast(1)
         val w = 500.0 * k
-        val h = w * (height.toDouble() / width.toDouble())
+        val h = w * (safeH.toDouble() / safeW.toDouble())
         return w to h
     }
 
@@ -313,6 +313,7 @@ class MapCanvasView @JvmOverloads constructor(
     }
 
     override fun onDraw(canvas: Canvas) {
+        if (width <= 0 || height <= 0) return
         val w = width.toFloat(); val h = height.toFloat()
         canvas.drawRect(0f, 0f, w, h, bgPaint)
         if (!started) {

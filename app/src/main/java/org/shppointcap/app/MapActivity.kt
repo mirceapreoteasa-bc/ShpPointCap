@@ -317,8 +317,14 @@ class MapActivity : AppCompatActivity() {
         }
 
         supportActionBar?.hide()
+        androidx.core.view.WindowCompat.setDecorFitsSystemWindows(window, false)
         val root = LinearLayout(this).apply { setPadding(4, 4, 4, 4) }
         rootLayout = root
+        androidx.core.view.ViewCompat.setOnApplyWindowInsetsListener(root) { v, insets ->
+            val sys = insets.getInsets(androidx.core.view.WindowInsetsCompat.Type.systemBars() or androidx.core.view.WindowInsetsCompat.Type.displayCutout())
+            v.setPadding(sys.left + 4, sys.top + 4, sys.right + 4, sys.bottom + 4)
+            insets
+        }
 
         // ---- title row: app name, yellow on dark blue, 70% height ------------
         val titleRow = LinearLayout(this).apply {

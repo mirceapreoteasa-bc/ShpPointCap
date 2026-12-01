@@ -555,6 +555,7 @@ class MapActivity : AppCompatActivity() {
             val bigText = t in setOf("Add_Point", "EXIT", "Pan", "Save Edits", "MOB")
             setAutoSizeTextTypeUniformWithConfiguration(8, if (bigText) 30 else 22, 1, android.util.TypedValue.COMPLEX_UNIT_SP)
             setPadding(2, 2, 2, 2)
+            backgroundTintList = null
             setTextColor(
                 when (t) {
                     "Add_Point" -> Palette.ADD_POINT_TEXT

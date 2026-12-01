@@ -290,7 +290,11 @@ class MapCanvasView @JvmOverloads constructor(
 
     fun windowMeters(): Pair<Double, Double> {
         val k = scaleDenominator / 10000.0
-        return (500.0 * k) to (400.0 * k)
+        // Keep square pixels: derive height extent from width extent using the
+        // actual canvas aspect ratio so the map is not stretched north-south.
+        val w = 500.0 * k
+        val h = w * (height.toDouble() / width.toDouble())
+        return w to h
     }
 
     private fun worldToScreen(e: Double, n: Double, out: FloatArray) {

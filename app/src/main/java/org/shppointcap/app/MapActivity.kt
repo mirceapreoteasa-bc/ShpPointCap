@@ -336,7 +336,7 @@ class MapActivity : AppCompatActivity() {
         titleRow.addView(titleText, LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         val titleParams = LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, 0, 0.7f)
+            ViewGroup.LayoutParams.MATCH_PARENT, 0, 0.245f)
 
         // ---- title row: the app name only (the action bar; spec row 1) -------
 
@@ -403,8 +403,8 @@ class MapActivity : AppCompatActivity() {
                         .apply { setMargins(2, 1, 2, 1) },
                 )
             }
-            // Last row (Zoom IN / Zoom OUT) gets 120% height for easier tapping.
-            val rowWeight = if (r == labels.lastIndex) 1.2f else 1f
+            // Rows enlarged to 180% of previous height for easier tapping.
+            val rowWeight = 1.8f
             grid.addView(row, LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, rowWeight))
         }
@@ -552,7 +552,8 @@ class MapActivity : AppCompatActivity() {
             // Text grows as far as it can while staying inside the button (never cut off).
             // At most two lines, so a long label fits instead of being cut off.
             maxLines = 2
-            setAutoSizeTextTypeUniformWithConfiguration(8, 22, 1, android.util.TypedValue.COMPLEX_UNIT_SP)
+            val bigText = t in setOf("Add_Point", "EXIT", "Pan", "Save Edits", "MOB")
+            setAutoSizeTextTypeUniformWithConfiguration(8, if (bigText) 30 else 22, 1, android.util.TypedValue.COMPLEX_UNIT_SP)
             setPadding(2, 2, 2, 2)
             setTextColor(
                 when (t) {

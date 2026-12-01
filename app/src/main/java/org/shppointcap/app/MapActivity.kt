@@ -28,6 +28,7 @@ import org.gcap.core.ShpFormat
 import org.shppointcap.app.map.Albers
 import org.shppointcap.app.map.Lambert
 import org.shppointcap.app.map.Mercator
+import org.shppointcap.app.map.Ntv2
 import org.shppointcap.app.map.FileMapDir
 import org.shppointcap.app.map.GpsQuality
 import org.shppointcap.app.map.LayerImport
@@ -92,6 +93,7 @@ class MapActivity : AppCompatActivity() {
      */
     private var firstZoneCached = false
     private var firstZoneValue: Int? = null
+    private var ntv2Grid: org.shppointcap.app.map.Ntv2.Grid? = null
 
     private fun firstLayerZone(): Int? {
         if (!firstZoneCached) {
@@ -925,8 +927,17 @@ class MapActivity : AppCompatActivity() {
         linearScale: Double = 1.0,
     ): List<ShpFormat.Shape> {
         val zone = workingZone()
+        val prjText = file?.let { prjFor(it) }
+        val datum = Ntv2.detectDatum(prjText)
         return when (crs) {
-            Utm.Crs.WGS84_DEGREES -> toUtm(shapes, zone)
+            Utm.Crs.WGS84_DEGREES -> toUtm(shapes.map { s ->
+                s.copy(parts = s.parts.map { part ->
+                    part.map { pt ->
+                        val (sLon, sLat) = Ntv2.transform(pt[0], pt[1], datum, Ntv2.Datum.WGS84, ntv2Grid)
+                        doubleArrayOf(sLon, sLat)
+                    }
+                })
+            }, zone)
             Utm.Crs.UTM_METERS -> {
                 if (linearScale != 1.0) {
                     shapes.map { s ->
@@ -944,7 +955,8 @@ class MapActivity : AppCompatActivity() {
                     s.copy(parts = s.parts.map { part ->
                         part.map { pt ->
                             val (lat, lon) = Albers.toWgs84(pt[0] * linearScale, pt[1] * linearScale, params)
-                            doubleArrayOf(lon, lat)
+                            val (sLon, sLat) = Ntv2.transform(lon, lat, datum, Ntv2.Datum.WGS84, ntv2Grid)
+                            doubleArrayOf(sLon, sLat)
                         }
                     })
                 }, zone)
@@ -956,7 +968,8 @@ class MapActivity : AppCompatActivity() {
                     s.copy(parts = s.parts.map { part ->
                         part.map { pt ->
                             val (lat, lon) = Lambert.toWgs84(pt[0] * linearScale, pt[1] * linearScale, params)
-                            doubleArrayOf(lon, lat)
+                            val (sLon, sLat) = Ntv2.transform(lon, lat, datum, Ntv2.Datum.WGS84, ntv2Grid)
+                            doubleArrayOf(sLon, sLat)
                         }
                     })
                 }, zone)
@@ -966,7 +979,8 @@ class MapActivity : AppCompatActivity() {
                     s.copy(parts = s.parts.map { part ->
                         part.map { pt ->
                             val (lat, lon) = Mercator.toWgs84(pt[0] * linearScale, pt[1] * linearScale)
-                            doubleArrayOf(lon, lat)
+                            val (sLon, sLat) = Ntv2.transform(lon, lat, datum, Ntv2.Datum.WGS84, ntv2Grid)
+                            doubleArrayOf(sLon, sLat)
                         }
                     })
                 }, zone)
@@ -1329,7 +1343,8 @@ class MapActivity : AppCompatActivity() {
                 val (e, n) = Utm.wgs84ToUtmZone(loc.latitude, loc.longitude, workingZone())
                 mapView.centerE = e; mapView.centerN = n
             }
-            loadViewport(force = true, trackInitial = true)
+            loadNtv2Grid()
+        loadViewport(force = true, trackInitial = true)
                     applyEditableData(editable)
                     Toast.makeText(this, "Map started", Toast.LENGTH_SHORT).show()
                 }
@@ -1382,6 +1397,19 @@ class MapActivity : AppCompatActivity() {
         if (!requireLayersReady()) return
         mapView.scaleDenominator = minOf(mapView.scaleDenominator * 2, settings.zoomMax)
         loadViewport(true)
+    }
+
+    /** Scan the data folder for a .gsb NTv2 grid and load it (graceful fallback). */
+    private fun loadNtv2Grid() {
+        try {
+            val gsbFiles = mapDir?.listFiles().orEmpty()
+            val preferred = Ntv2.discoverGsb(gsbFiles)
+            if (preferred == null) { ntv2Grid = null; return }
+            val bytes = mapDir?.readFile(preferred)
+            ntv2Grid = if (bytes != null) Ntv2.load(bytes) else null
+        } catch (e: Exception) {
+            ntv2Grid = null
+        }
     }
 
     private fun loadViewport(force: Boolean, trackInitial: Boolean = false) {

@@ -228,6 +228,15 @@ object Ntv2 {
      * @param grid loaded NTv2 grid (null = no shift)
      * @return (lon, lat) in target datum
      */
+    /** Discover the preferred .gsb file name from a list of file names. */
+    fun discoverGsb(fileNames: List<String>): String? {
+        val gsb = fileNames.filter { it.endsWith(".gsb", ignoreCase = true) }
+        if (gsb.isEmpty()) return null
+        return gsb.firstOrNull { it.equals("BC_93_05.GSB", ignoreCase = true) }
+            ?: gsb.firstOrNull { it.equals("NTV2_0.GSB", ignoreCase = true) }
+            ?: gsb.first()
+    }
+
     fun transform(lon: Double, lat: Double, from: Datum, to: Datum, grid: Grid?): Pair<Double, Double> {
         if (from == to || grid == null) return lon to lat
         // Only apply shifts for NAD27 ↔ NAD83/WGS84 conversions

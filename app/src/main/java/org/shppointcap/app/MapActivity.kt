@@ -1203,10 +1203,19 @@ class MapActivity : AppCompatActivity() {
             Toast.makeText(this, "Map already started", Toast.LENGTH_SHORT).show()
             return
         }
-        val projects = try {
-            app.listProjects()
-        } catch (e: Exception) {
-            emptyList()
+        // Listing the data folder can take seconds on a slow phone: do it on a
+        // worker behind the blocking box, then carry on from the main thread.
+        ProgressRun.run(this, "Start_MAP", "Looking for map projects…", { _ ->
+            try { app.listProjects() } catch (e: Exception) { emptyList() }
+        }) { result ->
+            chooseProjectThenStart(result.getOrNull().orEmpty())
+        }
+    }
+
+    private fun chooseProjectThenStart(projects: List<String>) {
+        if (mapView.layers.isNotEmpty() || mapLoading) {
+            Toast.makeText(this, "Map already started", Toast.LENGTH_SHORT).show()
+            return
         }
         if (projects.size <= 1) {
             if (projects.size == 1) app.setActiveProject(projects[0])

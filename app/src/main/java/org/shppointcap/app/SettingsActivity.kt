@@ -130,7 +130,38 @@ class SettingsActivity : AppCompatActivity() {
         mapDir = app.safTreeUri?.let { SafMapDir(this, it) }
             ?: FileMapDir(File(cacheDir, "no-folder-picked"))
 
-        val cur = currentSettings()
+        // Everything that touches the Layers folder (project file, folder name,
+        // every layer's header) is read on a worker behind a short blocking box;
+        // the page itself is built afterwards from what was read.
+        ProgressRun.run(this, "SETTINGS", "Reading the Layers folder…", { _ -> preload() }) { result ->
+            val pre = result.getOrNull()
+            if (pre == null) {
+                // Never show a page of defaults: saving it would overwrite the real settings.
+                Toast.makeText(this, "Cannot read the settings: ${result.exceptionOrNull()?.message ?: "unknown problem"}", Toast.LENGTH_LONG).show()
+                finish()
+            } else {
+                buildPage(pre)
+            }
+        }
+    }
+
+    /** What the Settings page needs from the Layers folder, gathered off the main thread. */
+    private class Preloaded(
+        val doc: String?,
+        val folderName: String,
+        val pointFiles: List<String>,
+        val lineFiles: List<String>,
+    )
+
+    private fun preload(): Preloaded {
+        val doc = projectDocText()
+        val name = app.storageDescription()
+        val (points, lines) = layerFilesByKind()
+        return Preloaded(doc, name, points, lines)
+    }
+
+    private fun buildPage(pre: Preloaded) {
+        val cur = LayerStyle.parseSettings(pre.doc ?: "{}")
         workingCrs = cur.workingCrs
         autosave = cur.autosaveSeconds?.toString().orEmpty()
         trackInterval = cur.trackIntervalSeconds?.toString().orEmpty()
@@ -145,7 +176,7 @@ class SettingsActivity : AppCompatActivity() {
         trackLayer = cur.trackLayer
         gpsAccuracyThresholdM = cur.gpsAccuracyThresholdM.let { if (it == it.toLong().toDouble()) it.toLong().toString() else it.toString() }
 
-        val rasterCfg = RasterConfig.parse(projectDocText() ?: "{}")
+        val rasterCfg = RasterConfig.parse(pre.doc ?: "{}")
         rasterEnabledState = rasterCfg.enabled
         rasterFile = rasterCfg.file
         rasterCrs = rasterCfg.crs
@@ -173,7 +204,7 @@ class SettingsActivity : AppCompatActivity() {
         list.addView(settingRow(
             "Layers folder",
             "Folder holding SHP_cap layers and project files on this device.",
-            TextView(this).apply { text = app.storageDescription(); textSize = 13f },
+            TextView(this).apply { text = pre.folderName; textSize = 13f },
             actionButton("Change…").apply {
                 setOnClickListener {
                     pickFolder.launch(Uri.parse("content://com.android.externalstorage.documents/"))
@@ -269,8 +300,8 @@ class SettingsActivity : AppCompatActivity() {
             },
         ))
 
-        val pointFiles = layerFiles(MapCanvasView.MapLayer.Kind.POINT)
-        val lineFiles = layerFiles(MapCanvasView.MapLayer.Kind.LINE)
+        val pointFiles = pre.pointFiles
+        val lineFiles = pre.lineFiles
         list.addView(settingRow(
             "Default layer for “Go to …”",
             "Point layer searched by Go to (default Ground_Call.shp).",
@@ -400,16 +431,22 @@ class SettingsActivity : AppCompatActivity() {
         }
     }
 
-    private fun layerFiles(kind: MapCanvasView.MapLayer.Kind): List<String> {
-        val out = mutableListOf<String>()
+    /** Point and line layer names, from one pass over every layer's 100-byte header. */
+    private fun layerFilesByKind(): Pair<List<String>, List<String>> {
+        val points = mutableListOf<String>()
+        val lines = mutableListOf<String>()
         for (f in mapDir.listFiles().filter { it.endsWith(".shp", true) }) {
             val bytes = try { mapDir.readHeader(f, 100) } catch (e: Exception) { null } ?: continue
             val k = try {
                 LayerStyle.kindFor(ShpFormat.shpHeader(bytes)?.shapeType)
             } catch (e: Exception) { continue }
-            if (k == kind) out.add(f.substringBeforeLast('.'))
+            when (k) {
+                MapCanvasView.MapLayer.Kind.POINT -> points.add(f.substringBeforeLast('.'))
+                MapCanvasView.MapLayer.Kind.LINE -> lines.add(f.substringBeforeLast('.'))
+                else -> {}
+            }
         }
-        return out.sorted()
+        return points.sorted() to lines.sorted()
     }
 
     private fun crsToUi(persisted: String, options: List<String>): Int = when {

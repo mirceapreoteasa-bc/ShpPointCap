@@ -23,6 +23,20 @@ interface MapFileDir {
     fun renameFile(oldName: String, newName: String): Boolean
     /** Drop cached listing + bytes (Close_MAP frees tens of MB on small phones). */
     fun clearCaches()
+
+    /** Size of a file in bytes without reading it, or -1 when unknown. */
+    fun fileSize(name: String): Long = -1L
+
+    /** A fresh stream over a file (never the byte cache); the caller closes it. */
+    fun openRead(name: String): java.io.InputStream? = readFile(name)?.inputStream()
+
+    /**
+     * Create or replace [name] by copying [input] in small chunks, so a large
+     * layer never has to fit in memory. [onBytes] gets the running byte count.
+     * The default falls back to the whole-file path for simple implementations.
+     */
+    fun copyIn(name: String, input: java.io.InputStream, onBytes: (Long) -> Unit = {}): Boolean =
+        createFile(name, input.readBytes())
 }
 
 class SafMapDir(private val context: Context, private val treeUri: Uri) : MapFileDir {
@@ -210,6 +224,70 @@ class SafMapDir(private val context: Context, private val treeUri: Uri) : MapFil
         } catch (e: Exception) { false }
     }
 
+    override fun fileSize(name: String): Long = try {
+        child(name)?.length() ?: -1L
+    } catch (e: Exception) { -1L }
+
+    override fun openRead(name: String): java.io.InputStream? = try {
+        child(name)?.let { resolver.openInputStream(it.uri) }
+    } catch (e: Exception) { null }
+
+    /**
+     * Chunked create/replace. The data goes into a temporary document first and
+     * is checked by size, so an interrupted copy never leaves a half-written
+     * layer under the real name. A name that already exists is overwritten in
+     * place from the finished temp copy (no rename needed, so no provider
+     * renaming it "name (1)"); a new name is renamed into place, with a
+     * stream copy as the fallback when the provider cannot rename.
+     */
+    override fun copyIn(name: String, input: java.io.InputStream, onBytes: (Long) -> Unit): Boolean {
+        val folder = mapFolder() ?: return false
+        bytesCache.remove(name)
+        var temp: DocumentFile? = null
+        try {
+            child("$name.tmp")?.delete()
+            temp = folder.createFile("application/octet-stream", "$name.tmp") ?: return false
+            folderChildren = null
+            val written = resolver.openOutputStream(temp.uri, "wt")?.use {
+                StreamCopy.pump(input, it, onBytes)
+            } ?: return false
+            if (!sizeIs(temp, written)) return false
+            val existing = child(name)
+            val ok = if (existing != null) {
+                streamInto(temp, existing, written)
+            } else {
+                val renamed = try { temp.renameTo(name) } catch (e: Exception) { false }
+                if (renamed) {
+                    temp = null
+                    true
+                } else {
+                    val dest = folder.createFile("application/octet-stream", name)
+                    dest != null && streamInto(temp, dest, written)
+                }
+            }
+            return ok
+        } catch (e: Exception) {
+            return false
+        } finally {
+            folderChildren = null
+            bytesCache.remove(name)
+            try { temp?.delete() } catch (e: Exception) { }
+        }
+    }
+
+    private fun sizeIs(doc: DocumentFile, expected: Long): Boolean {
+        if (doc.length() == expected) return true
+        // Some providers report 0 until re-queried: count what is really there.
+        return resolver.openInputStream(doc.uri)?.use { StreamCopy.countBytes(it) } == expected
+    }
+
+    private fun streamInto(from: DocumentFile, to: DocumentFile, expected: Long): Boolean {
+        val copied = resolver.openInputStream(from.uri)?.use { src ->
+            resolver.openOutputStream(to.uri, "wt")?.use { StreamCopy.pump(src, it) }
+        }
+        return copied == expected && sizeIs(to, expected)
+    }
+
     override fun renameFile(oldName: String, newName: String): Boolean {
         return try {
             val oldDoc = child(oldName) ?: return false
@@ -297,6 +375,33 @@ class FileMapDir(private val dir: java.io.File) : MapFileDir {
             }
             ok
         } catch (e: Exception) { false }
+    }
+
+    override fun fileSize(name: String): Long =
+        java.io.File(dir, name).takeIf { it.exists() }?.length() ?: -1L
+
+    override fun openRead(name: String): java.io.InputStream? =
+        java.io.File(dir, name).takeIf { it.exists() }?.inputStream()
+
+    override fun copyIn(name: String, input: java.io.InputStream, onBytes: (Long) -> Unit): Boolean {
+        bytesCache.remove(name)
+        if (!dir.exists()) dir.mkdirs()
+        val target = java.io.File(dir, name)
+        val tmp = java.io.File(dir, "$name.tmp")
+        return try {
+            val written = tmp.outputStream().use { StreamCopy.pump(input, it, onBytes) }
+            if (tmp.length() != written) { tmp.delete(); return false }
+            if (target.exists() && !target.delete()) { tmp.delete(); return false }
+            if (tmp.renameTo(target)) true
+            else {
+                val ok = tmp.inputStream().use { src -> target.outputStream().use { StreamCopy.pump(src, it) } } == written
+                tmp.delete()
+                ok
+            }
+        } catch (e: Exception) {
+            tmp.delete()
+            false
+        }
     }
 
     private fun directOverwrite(target: java.io.File, bytes: ByteArray): Boolean {

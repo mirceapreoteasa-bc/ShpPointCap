@@ -2315,28 +2315,53 @@ class MapActivity : AppCompatActivity() {
         })
     }
 
-    private class Picked(val name: String, val bytes: ByteArray, val uri: Uri)
+    /** A picked file: only its name and address. Its bytes are never loaded here. */
+    private class Picked(val name: String, val uri: Uri)
 
-    private fun readPicked(uri: Uri): Picked? = try {
-        val bytes = contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: return null
+    private fun pickedFrom(uri: Uri): Picked {
         val name = (uri.lastPathSegment?.substringAfterLast('/') ?: "layer").substringBefore('?')
-        Picked(name, bytes, uri)
-    } catch (e: Exception) {
-        null
+        return Picked(name, uri)
     }
+
+    /** One file to copy: where it comes from and the name it gets in the Layers folder. */
+    private class CopyItem(val uri: Uri, val target: String)
+
+    /** How a picked .shp relates to what the Layers folder already holds. */
+    private enum class Clash { NONE, SAME, DIFFERENT }
+
+    /** What the copy produced: the toast text plus what the map must do next. */
+    private class CopyOutcome(val message: String, val prep: MapPrep?)
+
+    /** Map changes worked out on the worker, applied on the main thread. */
+    private class MapPrep(
+        val newLayer: MapCanvasView.MapLayer? = null,
+        val message: String? = null,
+        val editableData: EditableData? = null,
+        val reloadName: String? = null,
+    )
+
+    private fun sizeText(bytes: Long): String =
+        if (bytes >= 1024 * 1024) String.format(Locale.US, "%.1f MB", bytes / 1048576.0)
+        else "${(bytes + 1023) / 1024} KB"
+
+    /** Size the provider reports for a picked file, or -1 when it does not say. */
+    private fun querySize(uri: Uri): Long = try {
+        contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.SIZE), null, null, null)?.use { c ->
+            if (c.moveToFirst() && !c.isNull(0)) c.getLong(0) else -1L
+        } ?: -1L
+    } catch (e: Exception) { -1L }
 
     /**
      * Add layer: copy every picked `.shp` and the sidecars travelling with it
      * (same stem in the selection, else next to the picked file where a grant
      * allows) into the Layers folder, so the layer outlives the session and
      * shows up in Layer settings like any other layer.
+     *
+     * Nothing is read or written on the main thread: each file is checked and
+     * then copied in small chunks behind a blocking progress box.
      */
     private fun importLayers(uris: List<Uri>) {
-        val picked = uris.mapNotNull { readPicked(it) }
-        if (picked.isEmpty()) {
-            Toast.makeText(this, "Cannot read the selected file(s)", Toast.LENGTH_LONG).show()
-            return
-        }
+        val picked = uris.map { pickedFrom(it) }
         val shps = picked.filter { LayerImport.isShp(it.name) }
         if (shps.isEmpty()) {
             val msg = if (picked.any { LayerImport.isSidecar(it.name) })
@@ -2345,59 +2370,154 @@ class MapActivity : AppCompatActivity() {
             Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
             return
         }
-        for (shp in shps) confirmImport(shp, picked)
+        importNext(picked, shps)
     }
 
-    private fun confirmImport(shp: Picked, picked: List<Picked>) {
+    /** Handle the first queued .shp, then the rest (each may ask about replacing). */
+    private fun importNext(picked: List<Picked>, queue: List<Picked>) {
+        val shp = queue.firstOrNull() ?: return
+        val rest = queue.drop(1)
+        val name = LayerImport.stemOf(shp.name)
+        ProgressRun.run(this, "Add layer", "Checking $name…", { _ -> checkClash(shp) }) { result ->
+            val clash = result.getOrNull()
+            when (clash) {
+                null -> {
+                    Toast.makeText(this, "Cannot check $name: ${failureText(result.exceptionOrNull())}", Toast.LENGTH_LONG).show()
+                    importNext(picked, rest)
+                }
+                Clash.NONE -> copyLayer(shp, picked) { importNext(picked, rest) }
+                Clash.SAME -> {
+                    Toast.makeText(this, "$name is already in the Layers folder", Toast.LENGTH_SHORT).show()
+                    if (mapStarted) showExistingOnMap(name) { importNext(picked, rest) }
+                    else importNext(picked, rest)
+                }
+                Clash.DIFFERENT -> AlertDialog.Builder(this)
+                    .setTitle("Add layer")
+                    .setMessage("$name is already in the Layers folder. Replace it with the picked file?")
+                    .setPositiveButton("Replace") { _, _ -> copyLayer(shp, picked) { importNext(picked, rest) } }
+                    .setNegativeButton("Cancel") { _, _ -> importNext(picked, rest) }
+                    .setOnCancelListener { importNext(picked, rest) }
+                    .show()
+            }
+        }
+    }
+
+    private fun failureText(t: Throwable?): String =
+        if (t is OutOfMemoryError) "the file is too big for this phone's memory"
+        else t?.message ?: t?.javaClass?.simpleName ?: "unknown problem"
+
+    /** Worker: is a layer of this name already in the folder, and is it the same file? */
+    private fun checkClash(shp: Picked): Clash {
         val name = LayerImport.stemOf(shp.name)
         val clash = mapDir.listFiles()
             .firstOrNull { LayerImport.stemOf(it).equals(name, true) && it.endsWith(".shp", true) }
-        if (clash == null) { copyIntoFolder(shp, picked); return }
-        // Already in the folder: identical bytes mean just show it, no copy.
-        val existingBytes = try { mapDir.readFile(clash) } catch (e: Exception) { null }
-        if (existingBytes != null && existingBytes.contentEquals(shp.bytes)) {
-            Toast.makeText(this, "$name is already in the Layers folder", Toast.LENGTH_SHORT).show()
-            if (mapStarted) showImportedLayer(name)
-            return
+            ?: return Clash.NONE
+        val have = mapDir.fileSize(clash)
+        val want = querySize(shp.uri)
+        if (have >= 0 && want >= 0 && have != want) return Clash.DIFFERENT
+        val existing = mapDir.openRead(clash) ?: return Clash.DIFFERENT
+        existing.use { a ->
+            val picked = contentResolver.openInputStream(shp.uri) ?: return Clash.DIFFERENT
+            picked.use { b ->
+                return if (org.shppointcap.app.map.StreamCopy.sameContent(a, b)) Clash.SAME else Clash.DIFFERENT
+            }
         }
-        AlertDialog.Builder(this)
-            .setTitle("Add layer")
-            .setMessage("$name is already in the Layers folder. Replace it with the picked file?")
-            .setPositiveButton("Replace") { _, _ -> copyIntoFolder(shp, picked) }
-            .setNegativeButton("Cancel", null)
-            .show()
     }
 
-    private fun copyIntoFolder(shp: Picked, picked: List<Picked>) {
+    /** Show an already-present layer on the running map (prepared off the main thread). */
+    private fun showExistingOnMap(name: String, then: () -> Unit) {
+        invalidateFirstZone()
+        val onMap = mapView.layers.any { it.name.equals(name, true) }
+        val colorIndex = mapView.layers.size
+        val stopped = !editing
+        ProgressRun.run(this, "Add layer", "Preparing $name for the map…",
+            { _ -> prepareForMap(name, colorIndex, onMap, stopped) }) { result ->
+            result.getOrNull()?.let { applyMapPrep(it) }
+            then()
+        }
+    }
+
+    /**
+     * Copy the .shp and its sidecars one file at a time, naming each file in
+     * the progress box, then work out (still off the main thread) how the map
+     * should show the result.
+     */
+    private fun copyLayer(shp: Picked, picked: List<Picked>, then: () -> Unit) {
+        val name = LayerImport.stemOf(shp.name)
+        invalidateFirstZone()
+        val mapRunning = mapStarted
+        val onMap = mapRunning && mapView.layers.any { it.name.equals(name, true) }
+        val colorIndex = mapView.layers.size
+        val editStopped = !editing
+        ProgressRun.run(this, "Add layer", "Looking for the files of $name…",
+            { report -> copyAll(shp, picked, report, mapRunning, onMap, colorIndex, editStopped) }) { result ->
+            val outcome = result.getOrNull()
+            if (outcome == null) {
+                Toast.makeText(this, "Add layer failed: ${failureText(result.exceptionOrNull())}", Toast.LENGTH_LONG).show()
+            } else {
+                Toast.makeText(this, outcome.message, Toast.LENGTH_LONG).show()
+                outcome.prep?.let { applyMapPrep(it) }
+            }
+            then()
+        }
+    }
+
+    private fun copyAll(
+        shp: Picked,
+        picked: List<Picked>,
+        report: (String) -> Unit,
+        mapRunning: Boolean,
+        onMap: Boolean,
+        colorIndex: Int,
+        editStopped: Boolean,
+    ): CopyOutcome {
         val existing = mapDir.listFiles()
         // Lowercased to the folder's one-stem-per-layer convention; an existing
         // file's own casing still wins, so re-adding never makes a case-twin.
         val shpTarget = existingName(existing, shp.name) ?: shp.name.lowercase()
-        if (!mapDir.createFile(shpTarget, shp.bytes)) {
-            Toast.makeText(
-                this,
-                "Cannot write ${shp.name} — is GPS_MAP present in the picked folder?",
-                Toast.LENGTH_LONG,
-            ).show()
-            return
-        }
-        val copied = mutableListOf(shpTarget)
+        val items = ArrayList<CopyItem>()
+        items.add(CopyItem(shp.uri, shpTarget))
         val missing = mutableListOf<String>()
         // .cpg is optional; losing .shx/.dbf/.prj is what deserves a warning.
         val essential = setOf("shx", "dbf", "prj")
         for (cands in LayerImport.sidecarCandidates(shp.name)) {
             val inSet = cands.firstNotNullOfOrNull { n -> picked.firstOrNull { it.name.equals(n, true) } }
-            val bytes = inSet?.bytes ?: cands.firstNotNullOfOrNull { n -> readSibling(shp.uri, n) }
+            val source = inSet?.uri ?: cands.firstNotNullOfOrNull { n -> siblingUri(shp.uri, n) }
             val ext = cands.first().substringAfterLast('.')
-            if (bytes == null) {
+            if (source == null) {
                 if (ext in essential) missing += ext
                 continue
             }
             val preferred = inSet?.name ?: cands.first()
-            val target = existingName(existing, preferred) ?: preferred.lowercase()
-            if (mapDir.createFile(target, bytes)) copied += target
-            else missing += ext
+            items.add(CopyItem(source, existingName(existing, preferred) ?: preferred.lowercase()))
         }
+
+        val copied = mutableListOf<String>()
+        for ((i, item) in items.withIndex()) {
+            val label = "Copying file ${i + 1} of ${items.size}: ${item.target}"
+            report(label)
+            val total = querySize(item.uri)
+            val of = if (total > 0) " of ${sizeText(total)}" else ""
+            var lastReport = 0L
+            val ok = try {
+                contentResolver.openInputStream(item.uri)?.use { input ->
+                    mapDir.copyIn(item.target, input) { done ->
+                        val now = android.os.SystemClock.uptimeMillis()
+                        if (now - lastReport > 300) {
+                            lastReport = now
+                            report("$label\n${sizeText(done)}$of")
+                        }
+                    }
+                } ?: false
+            } catch (e: Exception) { false }
+            if (ok) copied += item.target
+            else if (i == 0) {
+                return CopyOutcome(
+                    "Cannot write ${shp.name} — is GPS_MAP present in the picked folder?", null,
+                )
+            } else missing += item.target.substringAfterLast('.', "")
+        }
+
         // Toasts ellipsize past ~2 lines: keep both facts inside that budget.
         val message = if (missing.isEmpty()) {
             "Layer ${LayerImport.stemOf(shp.name)} copied to Layers folder (${copied.size} files)"
@@ -2405,8 +2525,11 @@ class MapActivity : AppCompatActivity() {
             "Layer ${LayerImport.stemOf(shp.name)} copied (${copied.size} file) — missing " +
                 "${missing.joinToString()}: labels/CRS limited"
         }
-        Toast.makeText(this, message, Toast.LENGTH_LONG).show()
-        if (mapStarted) showImportedLayer(LayerImport.stemOf(shp.name))
+        val prep = if (mapRunning) {
+            report("Preparing ${LayerImport.stemOf(shp.name)} for the map…")
+            prepareForMap(LayerImport.stemOf(shp.name), colorIndex, onMap, editStopped)
+        } else null
+        return CopyOutcome(message, prep)
     }
 
     /** Name already used in the folder for `preferred` (same stem + ext), else null. */
@@ -2420,11 +2543,13 @@ class MapActivity : AppCompatActivity() {
     }
 
     /**
-     * Bytes of `name` sitting beside a picked file. A plain document URI is
-     * not covered by the Layers-folder tree grant, so files under that tree
-     * are read through `buildDocumentUriUsingTree` first, then the plain form.
+     * Address of `name` sitting beside a picked file, or null when it cannot be
+     * opened. A plain document URI is not covered by the Layers-folder tree
+     * grant, so files under that tree are tried through
+     * `buildDocumentUriUsingTree` first, then the plain form. Only checks that
+     * the file opens; the bytes are copied later, in chunks.
      */
-    private fun readSibling(picked: Uri, name: String): ByteArray? {
+    private fun siblingUri(picked: Uri, name: String): Uri? {
         val docId = LayerImport.siblingDocId(picked.toString(), name) ?: return null
         val authority = picked.authority ?: return null
         val candidates = ArrayList<Uri>(2)
@@ -2438,7 +2563,7 @@ class MapActivity : AppCompatActivity() {
         candidates.add(DocumentsContract.buildDocumentUri(authority, docId))
         for (uri in candidates) {
             try {
-                contentResolver.openInputStream(uri)?.use { return it.readBytes() }
+                contentResolver.openInputStream(uri)?.use { return uri }
             } catch (e: Exception) {
                 // try the next URI form
             }
@@ -2446,33 +2571,60 @@ class MapActivity : AppCompatActivity() {
         return null
     }
 
-    /** Draw a layer that was just copied into the Layers folder. */
-    private fun showImportedLayer(name: String) {
-        invalidateFirstZone()
-        if (mapView.layers.any { it.name.equals(name, true) }) {
-            refreshLayerFromDisk(name)
-            return
+    /**
+     * Worker side of showing a just-copied layer: everything that reads files.
+     * A layer already on the map is reloaded by the normal background viewport
+     * load; a new one is built from its 100-byte header, never the whole file.
+     */
+    private fun prepareForMap(name: String, colorIndex: Int, onMap: Boolean, editStopped: Boolean): MapPrep {
+        if (onMap) {
+            if (name.equals(editableName, true)) {
+                if (!editStopped) {
+                    return MapPrep(message = "$name replaced — stop editing and reopen it to see the new version")
+                }
+                return MapPrep(editableData = loadEditableData(editableCrs()))
+            }
+            return MapPrep(reloadName = name)
         }
-        val f = shpFileFor(name) ?: return
-        val bytes = try { mapDir.readFile(f) } catch (e: Exception) { null } ?: return
+        val f = shpFileFor(name) ?: return MapPrep()
+        val header = try { mapDir.readHeader(f, 100) } catch (e: Exception) { null } ?: return MapPrep()
         val crs = Utm.classifyCrs(prjFor(f))
-        if (crs == Utm.Crs.OTHER) {
-            Toast.makeText(this, "Skipped $name (not UTM Zone 10N)", Toast.LENGTH_LONG).show()
-            return
-        }
+        if (crs == Utm.Crs.OTHER) return MapPrep(message = "Skipped $name (not UTM Zone 10N)")
         val kind = try {
-            kindFor(ShpFormat.shpHeader(bytes)?.shapeType)
+            kindFor(ShpFormat.shpHeader(header)?.shapeType)
         } catch (e: Exception) { MapCanvasView.MapLayer.Kind.LINE }
         val spec = try {
             LayerStyle.match(listOf(f), loadSpecs()).ordered.firstOrNull()?.spec
         } catch (e: Exception) { null }
         val color = if (spec?.colorRaw?.isNotBlank() == true) LayerStyle.colorOf(spec.colorRaw)
-        else LAYER_COLORS[mapView.layers.size % LAYER_COLORS.size]
-        mapView.addLayer(MapCanvasView.MapLayer(LayerImport.stemOf(f), color, 2f, kind, false).apply {
+        else LAYER_COLORS[colorIndex % LAYER_COLORS.size]
+        val layer = MapCanvasView.MapLayer(LayerImport.stemOf(f), color, 2f, kind, false).apply {
             file = f
             this.crs = crs
             applySpec(this, spec, kind)
-        })
-        loadViewport(true)
+        }
+        return MapPrep(newLayer = layer)
+    }
+
+    /** Main-thread side: cheap in-memory changes only; heavy reading stays in loadViewport's pool. */
+    private fun applyMapPrep(p: MapPrep) {
+        p.message?.let { Toast.makeText(this, it, Toast.LENGTH_LONG).show() }
+        p.editableData?.let { applyEditableData(it) }
+        if (p.newLayer != null) {
+            mapView.addLayer(p.newLayer)
+            loadViewport(true)
+        }
+        p.reloadName?.let { n ->
+            mapView.layers.firstOrNull { it.name.equals(n, true) }?.shapes = emptyList()
+            mapView.invalidate()
+            loadViewport(true)
+        }
+    }
+
+    /** Draw a layer that was just created by MOB (small files, new layer only). */
+    private fun showImportedLayer(name: String) {
+        invalidateFirstZone()
+        val onMap = mapView.layers.any { it.name.equals(name, true) }
+        applyMapPrep(prepareForMap(name, mapView.layers.size, onMap, !editing))
     }
 }

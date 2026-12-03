@@ -27,9 +27,21 @@ class CollectorApp : Application() {
 
     fun projectFile(): String = "$activeProject.json"
 
+    /**
+     * Bumped whenever something that can change the map's layer set or order
+     * happens outside the map screen (project saved or switched, data folder
+     * changed, layer created or healed). The map compares it when it resumes
+     * and only then refreshes what it remembers about the layers.
+     */
+    @Volatile var layersStamp: Long = 0L
+        private set
+
+    fun noteLayersChanged() { layersStamp++ }
+
     fun setActiveProject(name: String) {
         val clean = sanitizeProjectName(name) ?: return
         activeProject = clean
+        noteLayersChanged()
         prefs.edit().putString(PREF_PROJECT, clean).apply()
     }
 
@@ -119,6 +131,7 @@ class CollectorApp : Application() {
     }
 
     fun writeProject(name: String, text: String): Boolean = try {
+        noteLayersChanged()
         storage().writeBytes("$name.json", text.toByteArray(Charsets.UTF_8))
     } catch (e: Exception) {
         false
@@ -206,6 +219,7 @@ class CollectorApp : Application() {
     }
 
     fun setDataFolder(uri: Uri) {
+        noteLayersChanged()
         storageCache = null
         safTreeUri = uri
         try {
@@ -220,6 +234,7 @@ class CollectorApp : Application() {
     }
 
     fun clearDataFolder() {
+        noteLayersChanged()
         storageCache = null
         safTreeUri = null
         prefs.edit().remove(PREF_SAF_TREE).apply()

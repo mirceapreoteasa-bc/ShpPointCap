@@ -38,6 +38,7 @@ import org.shppointcap.app.map.MapFileDir
 import org.shppointcap.app.map.LayerVerification
 import org.shppointcap.app.map.SafMapDir
 import org.shppointcap.app.map.Utm
+import org.shppointcap.app.map.ZoneCache
 import org.shppointcap.app.map.raster.GeoTiffReader
 import org.shppointcap.app.map.raster.MbTilesReader
 import org.shppointcap.app.map.raster.RasterConfig
@@ -79,38 +80,46 @@ class MapActivity : AppCompatActivity() {
     private fun loadSettings(): LayerStyle.Settings =
         LayerStyle.parseSettings(projectDocText() ?: "{}")
 
-    /** Working UTM zone for conversions: explicit zone, WGS84/live auto, else first layer. */
-    private fun workingZone(): Int {
-        return LayerStyle.resolveWorkingZone(settings.workingCrs, latestLoc?.longitude, firstLayerZone())
-    }
+    /**
+     * Working UTM zone for conversions: explicit zone, WGS84/live auto, else first layer.
+     * Waits for an up-to-date answer, so use it wherever the zone decides which
+     * coordinates get read or written. The first layer is only looked up when the
+     * earlier rules (explicit zone, live GPS fix) do not already settle it.
+     */
+    private fun workingZone(): Int =
+        LayerStyle.resolveWorkingZone(settings.workingCrs, latestLoc?.longitude) { zoneCache.get(exact = true) }
+
+    /** Same zone for GPS readings and on-screen readouts: never makes the main thread wait. */
+    private fun workingZoneQuick(): Int =
+        LayerStyle.resolveWorkingZone(settings.workingCrs, latestLoc?.longitude) { zoneCache.get() }
 
     /**
-     * First layer's UTM zone from its .prj. The SAF listing + project parse
-     * behind it cost seconds on a slow phone, and [workingZone] runs on the
-     * 1-second overlay ticker plus every fix and command — so cache it. The
-     * folder/specs change rarely; invalidated on map start, folder switch,
-     * resume, and layer import.
+     * First layer's UTM zone from its .prj, remembered in memory. Working it out
+     * means a folder listing plus project and .prj reads — seconds on a slow
+     * phone — so it is only redone (in the background) after something that can
+     * change it: Start_MAP, a different data folder or project, a layer added,
+     * created, healed or re-ordered. Merely returning to the map does not.
      */
-    private var firstZoneCached = false
-    private var firstZoneValue: Int? = null
+    private val zoneCache = ZoneCache(
+        compute = { computeFirstLayerZone() },
+        onMainThread = { Looper.myLooper() == Looper.getMainLooper() },
+        background = { zoneLoader.execute(it) },
+        onRefreshed = { runOnUiThread { if (!isDestroyed && !isFinishing) updateOverlays() } },
+    )
+    private val zoneLoader = java.util.concurrent.Executors.newSingleThreadExecutor()
+    private var seenLayersStamp = -1L
     private var ntv2Grid: org.shppointcap.app.map.Ntv2.Grid? = null
 
-    private fun firstLayerZone(): Int? {
-        if (!firstZoneCached) {
-            firstZoneCached = true
-            firstZoneValue = try {
-                val files = mapDir.listFiles().filter { it.endsWith(".shp", true) }
-                val specs = loadSpecs()
-                val first = LayerStyle.match(files, specs).ordered.firstOrNull()?.file
-                first?.let { prjFor(it) }?.let { prj ->
-                    prj.split("UTM_Zone").getOrNull(1)?.filter { it.isDigit() }?.toIntOrNull()
-                }
-            } catch (e: Exception) { null }
+    private fun computeFirstLayerZone(): Int? = try {
+        val files = mapDir.listFiles().filter { it.endsWith(".shp", true) }
+        val specs = loadSpecs()
+        val first = LayerStyle.match(files, specs).ordered.firstOrNull()?.file
+        first?.let { prjFor(it) }?.let { prj ->
+            prj.split("UTM_Zone").getOrNull(1)?.filter { it.isDigit() }?.toIntOrNull()
         }
-        return firstZoneValue
-    }
+    } catch (e: Exception) { null }
 
-    private fun invalidateFirstZone() { firstZoneCached = false }
+    private fun invalidateFirstZone() = zoneCache.invalidate()
 
     /** Active editable point layer (Add_Point target). Default XGV_MP; the
      *  "Editable layer" switcher (settings phase) will change this at runtime. */
@@ -505,7 +514,12 @@ class MapActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         settings = loadSettings()
-        invalidateFirstZone()
+        // Another screen (Settings, Layer settings, healing) changed layers or the
+        // project: refresh the remembered zone. Plain returns keep it.
+        if (app.layersStamp != seenLayersStamp) {
+            seenLayersStamp = app.layersStamp
+            invalidateFirstZone()
+        }
         autosaveStart()
         uiHandler.removeCallbacks(overlayTick)
         uiHandler.postDelayed(overlayTick, 1000L)
@@ -679,7 +693,7 @@ class MapActivity : AppCompatActivity() {
     private fun onFix(loc: android.location.Location) {
         // Working zone, never the fix's natural zone: across a zone boundary
         // natural-zone metres land hundreds of km off on a working-zone map.
-        val (e, n) = Utm.wgs84ToUtmZone(loc.latitude, loc.longitude, workingZone())
+        val (e, n) = Utm.wgs84ToUtmZone(loc.latitude, loc.longitude, workingZoneQuick())
         if (mapStarted && ::mapView.isInitialized && !mapView.panning && !viewPinned) {
             mapView.centerE = e
             mapView.centerN = n
@@ -1235,6 +1249,9 @@ class MapActivity : AppCompatActivity() {
         Toast.makeText(this, "Map started — loading layers…", Toast.LENGTH_SHORT).show()
         layerLoader.execute {
             try {
+                // Fresh answer for this session (files may have been copied in since
+                // last time), worked out here so the main thread never has to.
+                runCatching { zoneCache.refreshNow() }
                 // On a worker, before anything reads the project file: a fresh folder gets
                 // a project file, and one whose layers changed gets brought into line.
                 // Only ever called with a folder that was actually read, so a failed read
@@ -1929,7 +1946,7 @@ class MapActivity : AppCompatActivity() {
         mapView.panning = false
         viewPinned = false
         mapView.setGoToMarker(0.0, 0.0, "", false)
-        val (e, n) = Utm.wgs84ToUtmZone(loc.latitude, loc.longitude, workingZone())
+        val (e, n) = Utm.wgs84ToUtmZone(loc.latitude, loc.longitude, workingZoneQuick())
         mapView.centerE = e
         mapView.centerN = n
         mapView.setGpsMarker(e, n, (if (loc.hasAccuracy()) loc.accuracy else 0f).toDouble(), true)
@@ -2217,7 +2234,7 @@ class MapActivity : AppCompatActivity() {
     private fun updateOverlays() {
         if (!::mapView.isInitialized || !mapStarted) return
         val loc = latestLoc
-        val zone = workingZone()
+        val zone = workingZoneQuick()
         val now = Date()
         val (lat, lon) = Utm.utmToLatLon(mapView.centerE, mapView.centerN, zone)
         mapView.overlayLeft = listOf(
@@ -2426,7 +2443,6 @@ class MapActivity : AppCompatActivity() {
 
     /** Show an already-present layer on the running map (prepared off the main thread). */
     private fun showExistingOnMap(name: String, then: () -> Unit) {
-        invalidateFirstZone()
         val onMap = mapView.layers.any { it.name.equals(name, true) }
         val colorIndex = mapView.layers.size
         val stopped = !editing
@@ -2444,13 +2460,14 @@ class MapActivity : AppCompatActivity() {
      */
     private fun copyLayer(shp: Picked, picked: List<Picked>, then: () -> Unit) {
         val name = LayerImport.stemOf(shp.name)
-        invalidateFirstZone()
         val mapRunning = mapStarted
         val onMap = mapRunning && mapView.layers.any { it.name.equals(name, true) }
         val colorIndex = mapView.layers.size
         val editStopped = !editing
         ProgressRun.run(this, "Add layer", "Looking for the files of $name…",
             { report -> copyAll(shp, picked, report, mapRunning, onMap, colorIndex, editStopped) }) { result ->
+            // Only now is the folder's new content real, so only now refresh the zone.
+            invalidateFirstZone()
             val outcome = result.getOrNull()
             if (outcome == null) {
                 Toast.makeText(this, "Add layer failed: ${failureText(result.exceptionOrNull())}", Toast.LENGTH_LONG).show()

@@ -22,6 +22,7 @@ Standalone Android point-collector app forked from BAF_cap (GCapAndroid). Keeps 
 - BV9800 (Android 9) and Standard (Android 8+) flavors
 
 ## Recently Solved
+- 2026-12-03 Return-to-map / GPS stall (~1.3 s): the first layer's UTM zone was looked up (cold SAF listing + .prj read) on the main thread on every GPS fix, even when a fix or explicit zone made it unnecessary. Now looked up lazily (LayerStyle.resolveWorkingZone lambda overload) and remembered in memory (map/ZoneCache.kt); refreshed in the background only on Start_MAP, folder/project change, layer added/created/healed/re-ordered (CollectorApp.layersStamp). Code that writes coordinates uses workingZone() (waits for a fresh answer); GPS/readouts use workingZoneQuick() (never waits).
 - 2026-12-03 Add layer: no longer freezes the screen. Checking, comparing and copying run on a background thread, files are streamed in 64 KB chunks (a 650 MB test copied intact with no memory growth), and a blocking progress box names each file ("Copying file 2 of 6: roads.dbf, 12 of 21 MB"). New: ProgressRun.kt, map/StreamCopy.kt, MapFileDir.fileSize/openRead/copyIn.
 - Ported ForestNavigator's classify() method for all UTM zones 7-11
 - Added LayerCrs data class with kind + utmZone
@@ -34,9 +35,9 @@ Standalone Android point-collector app forked from BAF_cap (GCapAndroid). Keeps 
 Whenever source code is modified to solve a bug or add a feature, remind the user if the installer/APK needs to be rebuilt and update the 'Latest Build' timestamp in AGENTS.md.
 
 ## Latest Build
-- release/app-standard-debug.apk: 2026-12-03 12:01 (15 MB)
-- release/app-bv9800-debug.apk: 2026-12-03 12:01 (36 MB)
-- Signed release APKs (app-standard-release.apk / app-bv9800-release.apk) were last built 2026-11-18 16:39 and do NOT include the 2026-12-03 Add layer change.
+- release/app-standard-debug.apk: 2026-12-03 12:11 (15 MB)
+- release/app-bv9800-debug.apk: 2026-12-03 12:11 (36 MB)
+- Signed release APKs (app-standard-release.apk / app-bv9800-release.apk) were last built 2026-11-18 16:39 and do NOT include the 2026-12-03 Add layer or UTM-zone-cache changes.
 
 ## Build & Installer Freshness Rules
 - **Post-Edit Check:** After modifying any source code file (`.py`, `.kt`, `.java`, `.js`, `.html`, `.css`, Gradle, or config), check the modification timestamp of the newest installer/package in the project (`.apk`, `.deb`, `.AppImage`, `.whl`, or `install*.sh`).

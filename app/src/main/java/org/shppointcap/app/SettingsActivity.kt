@@ -772,6 +772,7 @@ class SettingsActivity : AppCompatActivity() {
         val prj = if (crs == 0) null else ShpAuxiliaryExporter.PRJ_WGS84
         if (prj != null) ShpAuxiliaryExporter.writeAuxFiles(mapAuxStorage(), stem, prj)
         else ShpAuxiliaryExporter.writeAuxFiles(mapAuxStorage(), stem)
+        app.noteLayersChanged()
         val crsName = if (crs == 0) "UTM Zone 10N" else "WGS 84"
         val fieldNames = fields.joinToString { it.first }
         Toast.makeText(
@@ -1094,6 +1095,12 @@ class SettingsActivity : AppCompatActivity() {
     }
 
     private fun applyFix(issue: LayerHealing.Issue): Boolean {
+        val ok = applyFixNow(issue)
+        if (ok) app.noteLayersChanged()
+        return ok
+    }
+
+    private fun applyFixNow(issue: LayerHealing.Issue): Boolean {
         return when (issue.fix) {
             LayerHealing.FixKind.WRITE_SIDECARS -> {
                 val stem = issue.target ?: return false

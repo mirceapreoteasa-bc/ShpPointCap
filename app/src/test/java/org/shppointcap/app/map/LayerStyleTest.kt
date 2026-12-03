@@ -274,6 +274,15 @@ class LayerStyleTest {
         assertEquals(10, LayerStyle.resolveWorkingZone("WGS84", -123.15, 9))
         assertEquals(10, LayerStyle.resolveWorkingZone("", null, 10))
         assertEquals(10, LayerStyle.resolveWorkingZone("", null, null))
+        // The first layer is only looked up when the rule actually needs it.
+        var lookups = 0
+        val lazy = { lookups++; 9 }
+        assertEquals(9, LayerStyle.resolveWorkingZone("UTM Zone 9N", null, lazy))
+        assertEquals(10, LayerStyle.resolveWorkingZone("WGS84", -123.15, lazy))
+        assertEquals("explicit zone / live fix never consult the layers", 0, lookups)
+        assertEquals(9, LayerStyle.resolveWorkingZone("", null, lazy))
+        assertEquals(1, lookups)
+        assertEquals(10, LayerStyle.resolveWorkingZone("", null) { null })
         assertEquals(400000, LayerStyle.FIXED_SCALES.last())
         assertTrue(LayerStyle.FIXED_SCALES.contains(100000))
     }

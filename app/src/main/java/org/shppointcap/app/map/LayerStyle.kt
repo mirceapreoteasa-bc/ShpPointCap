@@ -364,13 +364,24 @@ object LayerStyle {
         workingCrs: String,
         liveLon: Double?,
         firstLayerZone: Int?,
+    ): Int = resolveWorkingZone(workingCrs, liveLon) { firstLayerZone }
+
+    /**
+     * Same rule, but the first layer's zone is only looked up when nothing
+     * earlier in the rule decides the answer — an explicit zone or a live GPS
+     * fix never needs it, and looking it up can mean a slow folder listing.
+     */
+    fun resolveWorkingZone(
+        workingCrs: String,
+        liveLon: Double?,
+        firstLayerZone: () -> Int?,
     ): Int {
         // NOTE: check the WGS84 keyword before digits ("WGS84" contains "84").
         if (!workingCrs.trim().equals("WGS84", true)) {
             workingCrs.filter { it.isDigit() }.toIntOrNull()?.let { return it }
         }
         if (liveLon != null) return org.shppointcap.app.map.Utm.meridianZone(liveLon)
-        return firstLayerZone ?: 10
+        return firstLayerZone() ?: 10
     }
 
     /** Load project specs: data-folder override first, assets fallback. */

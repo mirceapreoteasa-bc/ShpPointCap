@@ -895,11 +895,8 @@ class MapActivity : AppCompatActivity() {
 
     private fun stem(name: String): String = name.substringBeforeLast('.')
 
-    private fun shpFileFor(name: String): String? {
-        val list = mapDir.listFiles()
-        return list.firstOrNull { stem(it).equals(name, true) && it.endsWith(".shp", true) }
-            ?: list.firstOrNull { it.contains(name, true) && it.endsWith(".shp", true) }
-    }
+    /** The .shp that is exactly layer [name] (any case); never one whose name merely contains it. */
+    private fun shpFileFor(name: String): String? = LayerImport.findShp(mapDir.listFiles(), name)
 
     /** Shape type -> canvas kind; shared with the Layer settings page. */
     private fun kindFor(shapeType: Int?): MapCanvasView.MapLayer.Kind =

@@ -16,6 +16,21 @@ object LayerImport {
     fun stemOf(name: String): String = name.substringBeforeLast('.')
 
     /**
+     * The `.shp` in [files] that IS the layer called [name]: same name, ignoring
+     * upper/lower case and the file extension. Never a file that merely contains
+     * the text — asking for "track" must not find "tracks.shp" or "my_track.shp",
+     * or a layer would silently be read from (and copied out of) the wrong file.
+     * An exact-case match wins when two files differ only by case.
+     */
+    fun findShp(files: List<String>, name: String): String? {
+        val wanted = name.trim().let { if (it.endsWith(".shp", true)) it.dropLast(4) else it }
+        if (wanted.isEmpty()) return null
+        val shps = files.filter { it.endsWith(".shp", true) }
+        return shps.firstOrNull { stemOf(it) == wanted }
+            ?: shps.firstOrNull { stemOf(it).equals(wanted, true) }
+    }
+
+    /**
      * Trimmed layer stem for a new layer, or null when blank, "." / "..", or
      * carrying path-illegal characters. Collision with existing stems is
      * checked by the caller (it needs the folder listing).

@@ -623,24 +623,22 @@ class SettingsActivity : AppCompatActivity() {
     }
 
     private fun writeIntegrityManifest() {
-        Toast.makeText(this, "Hashing…", Toast.LENGTH_SHORT).show()
-        Thread {
-            val result = try {
-                val names = mapDir.listFiles()
-                val json = IntegrityManifest.build(names) { n ->
-                    try { mapDir.readFile(n) } catch (e: Exception) { null }
-                }
-                val bytes = json.toByteArray(Charsets.UTF_8)
-                val existing = mapDir.listFiles().firstOrNull { it.equals("integrity.json", true) }
-                val ok = if (existing != null) mapDir.overwriteFile(existing, bytes) else mapDir.createFile("integrity.json", bytes)
-                if (ok) "Integrity manifest written" else "Failed to write integrity.json"
-            } catch (e: Exception) {
-                "Failed: ${e.javaClass.simpleName}: ${e.message}"
+        ProgressRun.run(this, "Integrity manifest", "Listing the files…", { progress ->
+            val names = mapDir.listFiles()
+            // Streamed through the hash in chunks: a huge layer costs no extra memory.
+            val json = IntegrityManifest.buildStreaming(names, { n -> mapDir.openRead(n) }) { i, total, name ->
+                progress("Hashing file $i of $total: $name")
             }
-            runOnUiThread {
-                if (!isDestroyed && !isFinishing) Toast.makeText(this, result, Toast.LENGTH_LONG).show()
-            }
-        }.start()
+            progress("Writing integrity.json…")
+            val bytes = json.toByteArray(Charsets.UTF_8)
+            val existing = mapDir.listFiles().firstOrNull { it.equals("integrity.json", true) }
+            val ok = if (existing != null) mapDir.overwriteFile(existing, bytes) else mapDir.createFile("integrity.json", bytes)
+            if (ok) "Integrity manifest written" else "Failed to write integrity.json"
+        }) { result ->
+            val msg = result.getOrNull()
+                ?: "Failed: ${result.exceptionOrNull()?.javaClass?.simpleName}: ${result.exceptionOrNull()?.message}"
+            Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
+        }
     }
 
     // ---- new-layer templates ---------------------------------------------------
@@ -828,34 +826,42 @@ class SettingsActivity : AppCompatActivity() {
      * nothing, so a scary report can't break data.
      */
     private fun verifyData() {
-        Toast.makeText(this, "Checking data…", Toast.LENGTH_SHORT).show()
-        Thread {
-            val inputs = try {
-                val files = mapDir.listFiles().filter { it.endsWith(".shp", true) }
-                val specs = projectDocText()?.let {
-                    try { LayerStyle.parseProject(it) } catch (e: Exception) { emptyList() }
-                } ?: emptyList()
-                val match = LayerStyle.match(files, specs)
-                match.ordered.map { e ->
-                    val shpBytes = try { mapDir.readFile(e.file) } catch (ex: Exception) { null }
-                    val dbfName = sidecarFor(e.file, ".dbf")
-                    val dbfBytes = dbfName?.let { try { mapDir.readFile(it) } catch (ex: Exception) { null } }
-                    val prj = prjSidecarFor(e.file)
-                    LayerVerification.LayerInput(
-                        e.file.substringBeforeLast('.'),
-                        e.spec?.visible != false,
-                        prj,
-                        shpBytes,
-                        dbfBytes,
-                    )
-                }
-            } catch (ex: Exception) {
-                emptyList<LayerVerification.LayerInput>()
+        ProgressRun.run(this, "Check data", "Looking at the layers…", { progress -> checkAllData(progress) }) { result ->
+            val data = result.getOrNull()
+            if (data == null) {
+                Toast.makeText(this, "Check data failed: ${result.exceptionOrNull()?.message ?: "unknown problem"}", Toast.LENGTH_LONG).show()
+            } else {
+                showDataVerificationDialog(data.first, data.second)
             }
-            val report = LayerVerification.scan(inputs)
-            val conflicts = LayerVerification.detectConflicts(inputs, null, null)
-            runOnUiThread { showDataVerificationDialog(report, conflicts) }
-        }.start()
+        }
+    }
+
+    /**
+     * One layer at a time: read its files, inspect them, keep only the small
+     * report, and let go of the bytes before the next layer starts. Memory use
+     * is that of the biggest single layer, however many layers there are.
+     */
+    private fun checkAllData(progress: (String) -> Unit): Pair<LayerVerification.ScanReport, List<LayerVerification.CrsConflict>> {
+        val files = mapDir.listFiles().filter { it.endsWith(".shp", true) }
+        val specs = projectDocText()?.let {
+            try { LayerStyle.parseProject(it) } catch (e: Exception) { emptyList() }
+        } ?: emptyList()
+        val refs = LayerStyle.match(files, specs).ordered.map {
+            LayerVerification.LayerRef(it.file, it.file.substringBeforeLast('.'), it.spec?.visible != false)
+        }
+        val reports = LayerVerification.inspectOneAtATime(
+            refs,
+            readPrj = { prjSidecarFor(it.key) },
+            readShp = { try { mapDir.readFile(it.key) } catch (ex: Exception) { null } },
+            readDbf = { r -> sidecarFor(r.key, ".dbf")?.let { try { mapDir.readFile(it) } catch (ex: Exception) { null } } },
+            // The folder reader keeps recent files for speed; a long check must not.
+            release = { r ->
+                mapDir.dropCached(r.key)
+                sidecarFor(r.key, ".dbf")?.let { mapDir.dropCached(it) }
+            },
+            onLayer = { i, total, name -> progress("Checking layer $i of $total: $name") },
+        )
+        return LayerVerification.summarize(reports) to LayerVerification.conflictsOf(reports)
     }
 
     private fun sidecarFor(shpName: String, ext: String): String? {
@@ -911,14 +917,17 @@ class SettingsActivity : AppCompatActivity() {
     }
 
     private fun verifyLayers() {
-        Toast.makeText(this, "Checking layers…", Toast.LENGTH_SHORT).show()
-        Thread {
-            val report = buildVerifyReport()
-            runOnUiThread { showVerifyReport(report) }
-        }.start()
+        ProgressRun.run(this, "Verify layers", "Looking at the layers…", { progress -> buildVerifyReport(progress) }) { result ->
+            val report = result.getOrNull()
+            if (report == null) {
+                Toast.makeText(this, "Verify layers failed: ${result.exceptionOrNull()?.message ?: "unknown problem"}", Toast.LENGTH_LONG).show()
+            } else {
+                showVerifyReport(report)
+            }
+        }
     }
 
-    private fun buildVerifyReport(): String {
+    private fun buildVerifyReport(progress: (String) -> Unit = {}): String {
         val out = StringBuilder()
         val files: List<String>
         try {
@@ -934,8 +943,9 @@ class SettingsActivity : AppCompatActivity() {
             LayerStyle.match(files, specs)
         } catch (e: Exception) { null }
         var ok = 0; var warn = 0; var skip = 0; var err = 0
-        for (f in files) {
+        for ((idx, f) in files.withIndex()) {
             val stem = LayerImport.stemOf(f)
+            progress("Checking layer ${idx + 1} of ${files.size}: $stem")
             val problems = mutableListOf<String>()
             // Sidecars.
             val names = try { mapDir.listFiles() } catch (e: Exception) { emptyList() }
@@ -1027,19 +1037,26 @@ class SettingsActivity : AppCompatActivity() {
             Toast.makeText(this, "Stop editing first", Toast.LENGTH_LONG).show()
             return
         }
-        Toast.makeText(this, "Checking layers…", Toast.LENGTH_SHORT).show()
-        Thread {
-            val fileSets = try { buildHealFileSets() } catch (e: Exception) { emptyList() }
-            val report = LayerHealing.scan(fileSets, projectDocText())
-            runOnUiThread { showHealDialog(report) }
-        }.start()
+        ProgressRun.run(this, "Heal layers", "Looking at the layers…", { progress ->
+            val fileSets = buildHealFileSets(progress)
+            LayerHealing.scan(fileSets, projectDocText())
+        }) { result ->
+            val report = result.getOrNull()
+            if (report == null) {
+                // Never say "No issues found" when the layers could not even be read.
+                Toast.makeText(this, "Heal layers could not read the folder: ${result.exceptionOrNull()?.message ?: "unknown problem"}", Toast.LENGTH_LONG).show()
+            } else {
+                showHealDialog(report)
+            }
+        }
     }
 
-    private fun buildHealFileSets(): List<LayerHealing.FileSet> {
+    private fun buildHealFileSets(progress: (String) -> Unit = {}): List<LayerHealing.FileSet> {
         val shpFiles = mapDir.listFiles().filter { it.endsWith(".shp", true) }.sorted()
         val allNames = mapDir.listFiles()
-        return shpFiles.map { f ->
+        return shpFiles.mapIndexed { i, f ->
             val stem = LayerImport.stemOf(f)
+            progress("Checking layer ${i + 1} of ${shpFiles.size}: $stem")
             val present = allNames.filter { LayerImport.stemOf(it).equals(stem, true) }
                 .map { it.substringAfterLast('.').lowercase() }.toSet()
             val header = mapDir.readHeader(f, 100)
@@ -1122,10 +1139,9 @@ class SettingsActivity : AppCompatActivity() {
             .setTitle("Confirm fix")
             .setMessage("Apply fix: ${issue.code} (${issue.target ?: ""})?")
             .setPositiveButton("Fix") { _, _ ->
-                Thread {
-                    val ok = applyFix(issue)
-                    runOnUiThread { onDone(ok) }
-                }.start()
+                ProgressRun.run(this, "Heal layers", "Applying fix: ${issue.code}…", { _ -> applyFix(issue) }) { result ->
+                    onDone(result.getOrNull() == true)
+                }
             }
             .setNegativeButton("Cancel", null)
             .show()

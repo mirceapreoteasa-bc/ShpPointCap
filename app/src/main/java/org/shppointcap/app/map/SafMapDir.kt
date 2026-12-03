@@ -27,6 +27,9 @@ interface MapFileDir {
     /** Size of a file in bytes without reading it, or -1 when unknown. */
     fun fileSize(name: String): Long = -1L
 
+    /** Forget any cached bytes of one file (memory-sensitive loops call this after each file). */
+    fun dropCached(name: String) {}
+
     /** A fresh stream over a file (never the byte cache); the caller closes it. */
     fun openRead(name: String): java.io.InputStream? = readFile(name)?.inputStream()
 
@@ -224,6 +227,8 @@ class SafMapDir(private val context: Context, private val treeUri: Uri) : MapFil
         } catch (e: Exception) { false }
     }
 
+    override fun dropCached(name: String) { bytesCache.remove(name) }
+
     override fun fileSize(name: String): Long = try {
         child(name)?.length() ?: -1L
     } catch (e: Exception) { -1L }
@@ -376,6 +381,8 @@ class FileMapDir(private val dir: java.io.File) : MapFileDir {
             ok
         } catch (e: Exception) { false }
     }
+
+    override fun dropCached(name: String) { bytesCache.remove(name) }
 
     override fun fileSize(name: String): Long =
         java.io.File(dir, name).takeIf { it.exists() }?.length() ?: -1L

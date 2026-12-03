@@ -28,6 +28,7 @@ object ProgressRun {
             show()
         }
         val report: (String) -> Unit = { text ->
+            android.util.Log.i("ProgressRun", "$title: ${text.replace('\n', ' ')}")
             activity.runOnUiThread {
                 if (!activity.isFinishing && !activity.isDestroyed && progress.isShowing) progress.setMessage(text)
             }

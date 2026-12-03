@@ -22,6 +22,7 @@ Standalone Android point-collector app forked from BAF_cap (GCapAndroid). Keeps 
 - BV9800 (Android 9) and Standard (Android 8+) flavors
 
 ## Recently Solved
+- 2026-12-03 Verify layers / Check data / Heal layers / Write integrity manifest: each runs behind a blocking ProgressRun box with counters ("Checking layer 5 of 21", "Hashing file 5 of 151"). Check data now inspects ONE layer at a time (LayerVerification.inspectOneAtATime) and releases its bytes before the next, so memory use is the biggest single layer, not all layers; a layer too big for memory is flagged "too-large" instead of crashing the check. The manifest hashes files in 64 KB chunks (IntegrityManifest.buildStreaming; matches sha256sum on a 500 MB file). Heal layers no longer says "No issues found" when the folder could not be read. Results identical to the old Check data on the real 23 layers.
 - 2026-12-03 Opening Settings (~1.9 s) and tapping Start_MAP (~2.7 s) no longer freeze the screen: the project file, folder name, every layer header (one pass instead of two) and the project-file listing are read on a worker behind a short blocking ProgressRun box. If the settings cannot be read the page closes instead of showing defaults (saving defaults would overwrite real settings).
 - 2026-12-03 Return-to-map / GPS stall (~1.3 s): the first layer's UTM zone was looked up (cold SAF listing + .prj read) on the main thread on every GPS fix, even when a fix or explicit zone made it unnecessary. Now looked up lazily (LayerStyle.resolveWorkingZone lambda overload) and remembered in memory (map/ZoneCache.kt); refreshed in the background only on Start_MAP, folder/project change, layer added/created/healed/re-ordered (CollectorApp.layersStamp). Code that writes coordinates uses workingZone() (waits for a fresh answer); GPS/readouts use workingZoneQuick() (never waits).
 - 2026-12-03 Add layer: no longer freezes the screen. Checking, comparing and copying run on a background thread, files are streamed in 64 KB chunks (a 650 MB test copied intact with no memory growth), and a blocking progress box names each file ("Copying file 2 of 6: roads.dbf, 12 of 21 MB"). New: ProgressRun.kt, map/StreamCopy.kt, MapFileDir.fileSize/openRead/copyIn.
@@ -36,9 +37,9 @@ Standalone Android point-collector app forked from BAF_cap (GCapAndroid). Keeps 
 Whenever source code is modified to solve a bug or add a feature, remind the user if the installer/APK needs to be rebuilt and update the 'Latest Build' timestamp in AGENTS.md.
 
 ## Latest Build
-- release/app-standard-debug.apk: 2026-12-03 12:15 (15 MB)
-- release/app-bv9800-debug.apk: 2026-12-03 12:15 (36 MB)
-- Signed release APKs (app-standard-release.apk / app-bv9800-release.apk) were last built 2026-11-18 16:39 and do NOT include the 2026-12-03 Add layer, UTM-zone-cache, Settings or Start_MAP changes.
+- release/app-standard-debug.apk: 2026-12-03 12:26 (15 MB)
+- release/app-bv9800-debug.apk: 2026-12-03 12:26 (36 MB)
+- Signed release APKs (app-standard-release.apk / app-bv9800-release.apk) were last built 2026-11-18 16:39 and do NOT include the 2026-12-03 Add layer, UTM-zone-cache, Settings, Start_MAP or verify-tools changes.
 
 ## Build & Installer Freshness Rules
 - **Post-Edit Check:** After modifying any source code file (`.py`, `.kt`, `.java`, `.js`, `.html`, `.css`, Gradle, or config), check the modification timestamp of the newest installer/package in the project (`.apk`, `.deb`, `.AppImage`, `.whl`, or `install*.sh`).

@@ -194,8 +194,52 @@ object LayerVerification {
         return Double.fromBits(v)
     }
 
-    fun scan(layers: List<LayerInput>): ScanReport {
-        val reports = layers.map { inspectLayer(it.name, it.visible, it.prjText, it.shpBytes, it.dbfBytes) }
+    fun scan(layers: List<LayerInput>): ScanReport =
+        summarize(layers.map { inspectLayer(it.name, it.visible, it.prjText, it.shpBytes, it.dbfBytes) })
+
+    /** A layer to check: [key] is how the reader finds it (its .shp file name). */
+    data class LayerRef(val key: String, val name: String, val visible: Boolean)
+
+    /**
+     * Inspect layers strictly one after another: read one layer's files, produce
+     * its small report, hand the bytes back via [release], then move on. Peak
+     * memory is that of the biggest single layer, however many layers there are.
+     * A layer that runs out of memory or cannot be understood is flagged in its
+     * own report; it never stops the others from being checked.
+     * [onLayer] is told (1-based index, total, name) before each layer.
+     */
+    fun inspectOneAtATime(
+        refs: List<LayerRef>,
+        readPrj: (LayerRef) -> String?,
+        readShp: (LayerRef) -> ByteArray?,
+        readDbf: (LayerRef) -> ByteArray?,
+        release: (LayerRef) -> Unit,
+        onLayer: (index: Int, total: Int, name: String) -> Unit = { _, _, _ -> },
+    ): List<LayerReport> {
+        val reports = ArrayList<LayerReport>(refs.size)
+        for ((i, ref) in refs.withIndex()) {
+            onLayer(i + 1, refs.size, ref.name)
+            val prj = try { readPrj(ref) } catch (e: Exception) { null }
+            reports += try {
+                val shp = readShp(ref)
+                val dbf = readDbf(ref)
+                inspectLayer(ref.name, ref.visible, prj, shp, dbf)
+            } catch (oom: OutOfMemoryError) {
+                tooLargeReport(ref.name, ref.visible, prj)
+            } catch (e: Exception) {
+                unreadableReport(ref.name, ref.visible, prj, e.message)
+            } finally {
+                release(ref)
+            }
+        }
+        return reports
+    }
+
+    /**
+     * Roll finished per-layer reports into a [ScanReport]. Lets a caller inspect
+     * one layer at a time, drop its bytes, and keep only the small report.
+     */
+    fun summarize(reports: List<LayerReport>): ScanReport {
         val visibleUtmZones = reports.filter { it.visible && it.crsKind == Utm.Crs.UTM_METERS }.map { it.utmZone }
         val workingZone = if (visibleUtmZones.isNotEmpty()) {
             visibleUtmZones.groupingBy { it }.eachCount().maxByOrNull { it.value }?.key
@@ -203,6 +247,25 @@ object LayerVerification {
             reports.firstOrNull { it.visible }?.utmZone
         }
         return ScanReport(reports, workingZone)
+    }
+
+    /**
+     * Report for a layer that could not be examined because its files do not fit
+     * in this phone's memory. The layer is flagged instead of the whole check dying.
+     */
+    fun tooLargeReport(name: String, visible: Boolean, prjText: String?): LayerReport =
+        flaggedReport(
+            name, visible, prjText, "too-large",
+            "Too large to check on this phone (not enough memory) — open it in QGIS to verify",
+        )
+
+    /** Report for a layer that could not be read or understood; one bad layer never hides the rest. */
+    fun unreadableReport(name: String, visible: Boolean, prjText: String?, why: String?): LayerReport =
+        flaggedReport(name, visible, prjText, "unreadable", "Could not be checked: ${why ?: "unreadable file"}")
+
+    private fun flaggedReport(name: String, visible: Boolean, prjText: String?, code: String, message: String): LayerReport {
+        val crs = Utm.classify(prjText)
+        return LayerReport(name, visible, crs.kind, crs.utmZone, 0, listOf(Issue(code, message)))
     }
 
     // ---- CRS conflict detection (H4) ----------------------------------------
@@ -250,9 +313,19 @@ object LayerVerification {
         layers: List<LayerInput>,
         rasterCrs: RasterCrs? = null,
         rasterName: String? = null,
+    ): List<CrsConflict> =
+        conflictsOf(
+            layers.map { inspectLayer(it.name, it.visible, it.prjText, it.shpBytes, it.dbfBytes) },
+            rasterCrs, rasterName,
+        )
+
+    /** Conflicts from finished per-layer reports (no file bytes needed). */
+    fun conflictsOf(
+        reports: List<LayerReport>,
+        rasterCrs: RasterCrs? = null,
+        rasterName: String? = null,
     ): List<CrsConflict> {
         val conflicts = mutableListOf<CrsConflict>()
-        val reports = layers.map { inspectLayer(it.name, it.visible, it.prjText, it.shpBytes, it.dbfBytes) }
         val visibleReports = reports.filter { it.visible }
 
         // Check all pairs of visible vector layers

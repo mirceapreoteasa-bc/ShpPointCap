@@ -31,6 +31,7 @@ import org.shppointcap.app.map.Mercator
 import org.shppointcap.app.map.Ntv2
 import org.shppointcap.app.map.FileMapDir
 import org.shppointcap.app.map.GpsQuality
+import org.shppointcap.app.map.GpxExport
 import org.shppointcap.app.map.LayerImport
 import org.shppointcap.app.map.LayerStyle
 import org.shppointcap.app.map.MapCanvasView
@@ -2150,7 +2151,7 @@ class MapActivity : AppCompatActivity() {
         }
         // GPX is always WGS84; one file per recording session.
         val stamp = Utm.mobAutoName(System.currentTimeMillis())
-        ok = writeMapFile("${layerName}_$stamp.gpx", gpxBytes("${layerName}_$stamp")) && ok
+        ok = writeMapFile("${layerName}_$stamp.gpx", gpxBytes("${layerName}_$stamp", pts)) && ok
         return if (ok) {
             runOnUiThread { refreshLayerFromDisk(layerName) }
             "Track saved: ${pts.size} points → $layerName.shp + ${layerName}_$stamp.gpx" +
@@ -2160,21 +2161,13 @@ class MapActivity : AppCompatActivity() {
         }
     }
 
-    /** GPX 1.1 track from the recorded fixes (working zone -> WGS84). */
-    private fun gpxBytes(name: String): ByteArray {
-        val zone = workingZone()
-        return buildString {
-            append("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n")
-            append("<gpx version=\"1.1\" creator=\"ForestPointCollector\" ")
-            append("xmlns=\"http://www.topografix.com/GPX/1/1\">\n")
-            append("  <trk><name>").append(name).append("</name><trkseg>\n")
-            for (p in trackPts) {
-                val (lat, lon) = Utm.utmToLatLon(p[0], p[1], zone)
-                append("    <trkpt lat=\"").append(lat).append("\" lon=\"").append(lon).append("\"/>\n")
-            }
-            append("  </trkseg></trk>\n</gpx>\n")
-        }.toByteArray(Charsets.UTF_8)
-    }
+    /**
+     * GPX 1.1 track (working zone -> WGS84) built from the points passed in —
+     * the saved copy of the recording, never the live recorder list, which is
+     * cleared as soon as Stop is pressed.
+     */
+    private fun gpxBytes(name: String, pts: List<DoubleArray>): ByteArray =
+        GpxExport.build(name, pts, workingZone()).toByteArray(Charsets.UTF_8)
 
     /** Re-read a shapefile from disk into its canvas layer (after a write). */
     private fun refreshLayerFromDisk(name: String) {

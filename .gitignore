@@ -8,3 +8,6 @@ local.properties
 archive/
 release/
 graphify-out/
+
+# local copy of the Gradle 8.9 download (130 MB, over GitHub's 100 MB limit)
+gradle/dist-hold

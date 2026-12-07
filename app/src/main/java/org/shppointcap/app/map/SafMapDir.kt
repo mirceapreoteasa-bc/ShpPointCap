@@ -33,6 +33,9 @@ interface MapFileDir {
     /** A fresh stream over a file (never the byte cache); the caller closes it. */
     fun openRead(name: String): java.io.InputStream? = readFile(name)?.inputStream()
 
+    /** Random access to a file in place (a large raster), or null; the caller closes it. */
+    fun openReadDescriptor(name: String): android.os.ParcelFileDescriptor? = null
+
     /**
      * Create or replace [name] by copying [input] in small chunks, so a large
      * layer never has to fit in memory. [onBytes] gets the running byte count.
@@ -76,9 +79,10 @@ class SafMapDir(private val context: Context, private val treeUri: Uri) : MapFil
         layerResolved = true
         layerFolder = try {
             val r = root ?: return null
-            r.findFile("GPS_MAP")?.takeIf { it.isDirectory }
-                ?: r.listFiles()?.any { it.name?.endsWith(".shp", true) == true }
-                    ?.takeIf { it }?.let { r }
+            val top = SafListing.children(context, r)
+            top["GPS_MAP"]?.takeIf { it.isDirectory }
+                ?: r.takeIf { top.keys.any { it.endsWith(".shp", true) } }
+                    ?.also { folderChildren = top }
         } catch (e: Exception) { null }
         return layerFolder
     }
@@ -92,7 +96,7 @@ class SafMapDir(private val context: Context, private val treeUri: Uri) : MapFil
 
     private fun refreshChildren(): Map<String, DocumentFile> {
         val map = try {
-            mapFolder()?.listFiles()?.mapNotNull { it.name?.let { n -> n to it } }?.toMap()
+            mapFolder()?.let { SafListing.children(context, it) }
         } catch (e: Exception) { null }.orEmpty()
         folderChildren = map
         return map
@@ -235,6 +239,10 @@ class SafMapDir(private val context: Context, private val treeUri: Uri) : MapFil
 
     override fun openRead(name: String): java.io.InputStream? = try {
         child(name)?.let { resolver.openInputStream(it.uri) }
+    } catch (e: Exception) { null }
+
+    override fun openReadDescriptor(name: String): android.os.ParcelFileDescriptor? = try {
+        child(name)?.let { resolver.openFileDescriptor(it.uri, "r") }
     } catch (e: Exception) { null }
 
     /**
@@ -389,6 +397,11 @@ class FileMapDir(private val dir: java.io.File) : MapFileDir {
 
     override fun openRead(name: String): java.io.InputStream? =
         java.io.File(dir, name).takeIf { it.exists() }?.inputStream()
+
+    override fun openReadDescriptor(name: String): android.os.ParcelFileDescriptor? = try {
+        java.io.File(dir, name).takeIf { it.exists() }
+            ?.let { android.os.ParcelFileDescriptor.open(it, android.os.ParcelFileDescriptor.MODE_READ_ONLY) }
+    } catch (e: Exception) { null }
 
     override fun copyIn(name: String, input: java.io.InputStream, onBytes: (Long) -> Unit): Boolean {
         bytesCache.remove(name)

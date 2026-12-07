@@ -98,11 +98,28 @@ class LayerSettingsActivity : AppCompatActivity() {
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f,
             ),
         )
+        fitToSystemBars(root)
         setContentView(root)
 
-        loadRows()
-        rebuild()
+        // The project file, the folder listing and one header per layer all go through the storage
+        // framework, one cross-process call each: on the main thread that froze this page 2-3.6 s.
+        ProgressRun.run(this, "Layers Settings", "Reading the Layers folder…", { progress -> readRows(progress) }) { result ->
+            val read = result.getOrNull()
+            if (read == null) {
+                // Never show an empty page: saving it would drop every layer from the project.
+                Toast.makeText(this, "Cannot read the layers: ${result.exceptionOrNull()?.message ?: "unknown problem"}", Toast.LENGTH_LONG).show()
+                finish()
+            } else {
+                rows = read
+                loaded = true
+                rebuild()
+            }
+        }
     }
+
+    private var loaded = false
+
+    private companion object { const val ROWS_PER_FRAME = 2 }
 
     private fun stem(name: String): String = name.substringBeforeLast('.')
 
@@ -152,12 +169,15 @@ class LayerSettingsActivity : AppCompatActivity() {
             assets.open("mirshp.json").readBytes().toString(Charsets.UTF_8)
         } catch (e: Exception) { null }
 
-    private fun loadRows() {
+    /** Worker thread: everything the page shows, read from the Layers folder. */
+    private fun readRows(progress: (String) -> Unit): MutableList<Row> {
         val specs = try {
             LayerStyle.parseProject(projectDocText() ?: "{\"layers\":[]}")
         } catch (e: Exception) { emptyList() }
         val files = mapDir.listFiles().filter { it.endsWith(".shp", true) }
-        rows = LayerStyle.match(files, specs).ordered.map { entry ->
+        val ordered = LayerStyle.match(files, specs).ordered
+        return ordered.mapIndexed { i, entry ->
+            progress("Reading layer ${i + 1} of ${ordered.size}: ${entry.file}")
             val kind = kindOf(entry.file)
             val spec = entry.spec
             val colorRaw = spec?.colorRaw.orEmpty()
@@ -178,11 +198,23 @@ class LayerSettingsActivity : AppCompatActivity() {
         }.toMutableList()
     }
 
+    private var buildGeneration = 0
+
+    /**
+     * Each row is some 25 views (eleven colour swatches among them); all 21 rows in one frame held the
+     * screen for over a second on the BV5200. They are added two per frame, so the first rows show at once.
+     */
     private fun rebuild() {
         val y = scroller.scrollY
+        val gen = ++buildGeneration
         list.removeAllViews()
-        rows.forEachIndexed { idx, row -> list.addView(rowView(idx, row)) }
-        scroller.post { scroller.scrollTo(0, y) }
+        fun addFrom(start: Int) {
+            if (gen != buildGeneration || isFinishing || isDestroyed) return
+            val end = minOf(rows.size, start + ROWS_PER_FRAME)
+            for (i in start until end) list.addView(rowView(i, rows[i]))
+            if (end < rows.size) list.post { addFrom(end) } else scroller.post { scroller.scrollTo(0, y) }
+        }
+        addFrom(0)
     }
 
     /** A captioned control on its own row, with the caption always visible. */
@@ -374,6 +406,7 @@ class LayerSettingsActivity : AppCompatActivity() {
     }
 
     private fun saveAndClose() {
+        if (!loaded) return
         val specs = rows.map { row ->
             val colorRaw = if (row.borderOnly) "${row.color} border" else row.color
             LayerStyle.LayerSpec(

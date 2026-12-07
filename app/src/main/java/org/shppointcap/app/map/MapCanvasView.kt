@@ -2,14 +2,12 @@ package org.shppointcap.app.map
 
 import android.content.Context
 import android.graphics.Bitmap
-import android.graphics.BitmapShader
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.DashPathEffect
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RectF
-import android.graphics.Shader
 import android.util.AttributeSet
 import android.view.MotionEvent
 import android.view.View
@@ -67,7 +65,15 @@ class MapCanvasView @JvmOverloads constructor(
         // Dirty-layer render cache (QField-style): only layers whose shapes,
         // style or viewport changed re-render; the rest blit their bitmap.
         var dirty: Boolean = true
+            set(v) { field = v; if (v) dirtyStamp++ }
+        /** Counts every time [dirty] is set, so a background render knows if the layer changed meanwhile. */
+        var dirtyStamp: Int = 0
+            private set
         var cache: Bitmap? = null
+        /** The view [cache] was rendered for: a move at the same scale shifts the bitmap instead. */
+        var cacheE: Double = Double.NaN
+        var cacheN: Double = Double.NaN
+        var cacheScale: Int = 0
         /** LRU stamp for [CACHE_BYTE_BUDGET] eviction. */
         var lastDrawn: Long = 0L
     }
@@ -77,11 +83,6 @@ class MapCanvasView @JvmOverloads constructor(
     enum class PolySymbol { FILL, HATCH_45, HATCH_NEG45, HATCH_V, HATCH_H, DOT, NOFILL }
 
     private val bgPaint = Paint().apply { color = 0xFFF7F5F0.toInt() }
-    private val linePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND
-    }
-    private val pointPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
-    private val polyFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
     private val framePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE; color = 0xFF444444.toInt(); strokeWidth = 2f
         pathEffect = DashPathEffect(floatArrayOf(10f, 8f), 0f)
@@ -126,57 +127,6 @@ class MapCanvasView @JvmOverloads constructor(
 
     fun setGoToMarker(e: Double, n: Double, label: String, show: Boolean) {
         goToE = e; goToN = n; goToText = label; goToShow = show; invalidate()
-    }
-    /** Point symbols: circle (dot), triangle, square, diamond. Size = radius dp. */
-    private fun drawPointSymbol(canvas: Canvas, x: Float, y: Float, layer: MapLayer) {
-        val r = maxOf(2f, layer.symbolSizeDp * resources.displayMetrics.density)
-        when (layer.pointSymbol) {
-            PointSymbol.CIRCLE -> canvas.drawCircle(x, y, r, pointPaint)
-            PointSymbol.SQUARE -> canvas.drawRect(x - r, y - r, x + r, y + r, pointPaint)
-            PointSymbol.DIAMOND -> {
-                val path = Path().apply {
-                    moveTo(x, y - r); lineTo(x + r, y); lineTo(x, y + r); lineTo(x - r, y); close()
-                }
-                canvas.drawPath(path, pointPaint)
-            }
-            PointSymbol.TRIANGLE -> {
-                val path = Path().apply {
-                    moveTo(x, y - r); lineTo(x + r, y + r); lineTo(x - r, y + r); close()
-                }
-                canvas.drawPath(path, pointPaint)
-            }
-        }
-    }
-    private val shaderCache = mutableMapOf<String, Shader>()
-
-    /** Repeating hatch/dot tile shader, cached per (pattern, color, width). */
-    private fun hatchShader(pattern: PolySymbol, color: Int, widthPx: Float): Shader {
-        val d = resources.displayMetrics.density
-        val key = "$pattern|$color|$widthPx|$d"
-        return shaderCache.getOrPut(key) {
-            val s = (8 * d).toInt().coerceAtLeast(8)
-            val bmp = Bitmap.createBitmap(s, s, Bitmap.Config.ARGB_8888)
-            val c = Canvas(bmp)
-            val p = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                this.color = color
-                style = Paint.Style.STROKE
-                strokeWidth = maxOf(1f, widthPx)
-                strokeCap = Paint.Cap.ROUND
-            }
-            val f = s.toFloat()
-            when (pattern) {
-                PolySymbol.HATCH_45 -> c.drawLine(0f, f, f, 0f, p)
-                PolySymbol.HATCH_NEG45 -> c.drawLine(0f, 0f, f, f, p)
-                PolySymbol.HATCH_V -> c.drawLine(f / 2f, 0f, f / 2f, f, p)
-                PolySymbol.HATCH_H -> c.drawLine(0f, f / 2f, f, f / 2f, p)
-                PolySymbol.DOT -> {
-                    p.style = Paint.Style.FILL
-                    c.drawCircle(f / 2f, f / 2f, maxOf(1.5f, widthPx), p)
-                }
-                else -> { }
-            }
-            BitmapShader(bmp, Shader.TileMode.REPEAT, Shader.TileMode.REPEAT)
-        }
     }
     private val gpsPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.RED; style = Paint.Style.STROKE; strokeWidth = 4f }
     private val barFill = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xE6FFFFFF.toInt() }
@@ -229,6 +179,8 @@ class MapCanvasView @JvmOverloads constructor(
     /** Optional raster basemap bottom layer (Phase 6). Null when disabled. */
     var rasterLayer: RasterLayer? = null
     var rasterEnabled: Boolean = false
+    /** A GeoTIFF basemap in the working UTM zone; drawn instead of [rasterLayer] when set. */
+    var geoTiffLayer: org.shppointcap.app.map.raster.GeoTiffLayer? = null
 
     /** Public world-to-screen transform for external layers (raster placement). */
     fun worldToScreenPublic(e: Double, n: Double, out: FloatArray) = worldToScreen(e, n, out)
@@ -255,12 +207,12 @@ class MapCanvasView @JvmOverloads constructor(
     }
 
     /** Free cached bitmaps until the budget is met; never touches [keep]. */
-    private fun trimCaches(keep: MapLayer? = null) {
+    private fun trimCaches(keep: MapLayer? = null, keepAll: Set<MapLayer> = emptySet()) {
         var total = cachedBytes()
         if (total <= CACHE_BYTE_BUDGET) return
         for (l in layers.sortedBy { it.lastDrawn }) {
             if (total <= CACHE_BYTE_BUDGET) break
-            if (l === keep) continue
+            if (l === keep || l in keepAll) continue
             val b = l.cache ?: continue
             total -= b.allocationByteCount.toLong()
             recycleLayer(l)
@@ -269,12 +221,171 @@ class MapCanvasView @JvmOverloads constructor(
 
     /** Release every cached bitmap (Close_MAP, or leaving the map). */
     fun releaseCaches() {
+        renderGen++
         for (l in layers) recycleLayer(l)
+        for (st in stacks) { st.bitmap?.recycle(); st.bitmap = null; st.layers = emptyList() }
+    }
+
+    // ---- background layer rendering ------------------------------------------------------------
+    // A big layer (CACHE_MIN_SHAPES or more) is rendered into its cache bitmap on one worker thread.
+    // Until the new bitmap arrives the old one is drawn moved and scaled to where it now belongs, so a
+    // zoom step or a layer reload never holds the main thread for the 100–400 ms a full render takes
+    // on the field phones. The layer being edited still renders at once, so a new point shows at once.
+
+    private val mainPainter = LayerPainter(resources.displayMetrics.density, resources.displayMetrics.scaledDensity)
+    private val workerPainter = LayerPainter(resources.displayMetrics.density, resources.displayMetrics.scaledDensity)
+    private val renderer = java.util.concurrent.Executors.newSingleThreadExecutor { r ->
+        Thread(r, "layer-render").apply { isDaemon = true }
+    }
+    private var renderBusy = false
+    private var renderAgain = false
+    /** Bumped when caches are released or the view leaves the screen: a render still running is dropped. */
+    private var renderGen = 0
+    private val placed = FloatArray(4)
+    private val placedRect = RectF()
+    private val scaledPaint = Paint(Paint.FILTER_BITMAP_FLAG)
+
+    private fun currentView() = RenderView(centerE, centerN, scaleDenominator, width, height)
+
+    /**
+     * Visible layers in drawing order, cut at the layer being edited: the layers under it make one
+     * stack, the layers over it another. Each stack is one image, so a frame layers two full-screen
+     * images instead of one per layer (the GPU work that made idle, pan and zoom frames 20–40 ms).
+     */
+    private class Stack {
+        var layers: List<MapLayer> = emptyList()
+        var stamps: IntArray = IntArray(0)
+        var bitmap: Bitmap? = null
+        var e = Double.NaN
+        var n = Double.NaN
+        var scale = 0
+    }
+    private val stacks = arrayOf(Stack(), Stack())
+
+    private fun isLive(l: MapLayer) = l.name.equals(editableLayerName, true)
+
+    /** (under, the edited layer or null, over), visible layers only. */
+    private fun splitLayers(): Triple<List<MapLayer>, MapLayer?, List<MapLayer>> {
+        val under = ArrayList<MapLayer>(); val over = ArrayList<MapLayer>()
+        var live: MapLayer? = null
+        for (l in layers) {
+            if (!l.visible) continue
+            when {
+                live == null && isLive(l) -> live = l
+                live == null -> under.add(l)
+                else -> over.add(l)
+            }
+        }
+        return Triple(under, live, over)
+    }
+
+    private fun stackStale(st: Stack, members: List<MapLayer>): Boolean {
+        if (members.isEmpty()) return false
+        val b = st.bitmap
+        if (b == null || b.width != width || b.height != height || st.scale != scaleDenominator) return true
+        if (st.layers.size != members.size) return true
+        for (i in members.indices) {
+            if (st.layers[i] !== members[i] || st.stamps[i] != members[i].dirtyStamp) return true
+        }
+        return false
+    }
+
+    /** Main thread. Starts one background render of every stack that is out of date. */
+    private fun requestRender() {
+        if (renderBusy) { renderAgain = true; return }
+        if (width <= 0 || height <= 0) return
+        val (under, _, over) = splitLayers()
+        val groups = listOf(under, over)
+        val stale = stacks.indices.filter { stackStale(stacks[it], groups[it]) }
+        if (stale.isEmpty()) return
+        renderBusy = true
+        val view = currentView()
+        val gen = renderGen
+        val work = stale.map { i ->
+            val members = groups[i]
+            StackJob(i, members, members.map { it.shapes }, IntArray(members.size) { members[it].dirtyStamp })
+        }
+        renderer.execute {
+            val done = ArrayList<Pair<StackJob, Bitmap?>>(work.size)
+            for (job in work) {
+                if (gen != renderGen) break
+                val bmp = try {
+                    Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888).also { b ->
+                        val c = Canvas(b)
+                        for (k in job.layers.indices) workerPainter.render(c, job.layers[k], job.shapes[k], view)
+                    }
+                } catch (e: Throwable) {
+                    if (e !is Exception && e !is OutOfMemoryError) throw e
+                    null
+                }
+                done.add(job to bmp)
+            }
+            post { applyRendered(done, view, gen) }
+        }
+    }
+
+    private class StackJob(val slot: Int, val layers: List<MapLayer>, val shapes: List<List<ShpFormat.Shape>>, val stamps: IntArray)
+
+    private fun applyRendered(done: List<Pair<StackJob, Bitmap?>>, view: RenderView, gen: Int) {
+        renderBusy = false
+        val fresh = gen == renderGen && view.width == width && view.height == height
+        for ((job, bmp) in done) {
+            if (bmp == null) continue
+            if (!fresh) { bmp.recycle(); continue }
+            // applied even if a layer changed meanwhile: it is still newer than the old image, and the
+            // changed layer's stamp no longer matches, so the stack is rendered again
+            val st = stacks[job.slot]
+            val old = st.bitmap
+            st.bitmap = bmp
+            st.layers = job.layers; st.stamps = job.stamps
+            st.e = view.e; st.n = view.n; st.scale = view.scale
+            old?.recycle()
+        }
+        invalidate()
+        if (renderAgain) { renderAgain = false; requestRender() }
+    }
+
+    override fun onDetachedFromWindow() {
+        renderGen++
+        super.onDetachedFromWindow()
+    }
+
+    /** Draw [bmp], rendered for the view centred on (e, n) at scale 1:[scale], where it belongs now. */
+    private fun drawPlaced(canvas: Canvas, bmp: Bitmap, e: Double, n: Double, scale: Int, mpp: Double) {
+        if (scale == scaleDenominator) {
+            val o = ViewShift.offset(e, n, centerE, centerN, mpp, mpp, shiftOffset)
+            canvas.drawBitmap(bmp, o[0], o[1], null)
+        } else {
+            val cacheMpp = 500.0 * scale / 10000.0 / width
+            ViewShift.placement(e, n, cacheMpp, centerE, centerN, mpp, width, height, placed)
+            placedRect.set(placed[0], placed[1], placed[2], placed[3])
+            canvas.drawBitmap(bmp, null, placedRect, scaledPaint)
+        }
+    }
+
+    /** Draw one stack (its last image, moved and scaled); true when it must be rendered again. */
+    private fun drawStack(canvas: Canvas, slot: Int, members: List<MapLayer>, mpp: Double): Boolean {
+        val st = stacks[slot]
+        if (members.isEmpty()) {
+            st.bitmap?.recycle(); st.bitmap = null; st.layers = emptyList()
+            return false
+        }
+        for (l in members) if (l.cache != null) recycleLayer(l) // was the edited layer before
+        val b = st.bitmap
+        if (b != null && b.width == width && b.height == height) drawPlaced(canvas, b, st.e, st.n, st.scale, mpp)
+        return stackStale(st, members)
     }
 
     private var vpE = Double.NaN
     private var vpN = Double.NaN
     private var vpScale = 0
+    private val shiftOffset = FloatArray(2)
+
+    /** The view has been still for [ViewShift.SETTLE_MS]: render the shifted layers for where it now is. */
+    private val settle = Runnable {
+        for (l in layers) l.dirty = true
+        invalidate()
+    }
 
     fun addLayer(layer: MapLayer) { layers.add(layer); invalidate() }
     fun removeLayer(name: String) {
@@ -340,44 +451,33 @@ class MapCanvasView @JvmOverloads constructor(
         // viewport changed re-render; the rest blit their bitmap. A viewport
         // change invalidates all. Small layers (< CACHE_MIN_SHAPES) skip the
         // cache (cheap to redraw) to bound memory on 3 GB phones.
-        if (centerE != vpE || centerN != vpN || scaleDenominator != vpScale) {
-            vpE = centerE; vpN = centerN; vpScale = scaleDenominator
-            for (l in layers) l.dirty = true
+        // A zoom shows the cached layers scaled and renders them again at once, in the background; a move
+        // (pan, following the GPS) shifts them and renders once the view has been still for a moment.
+        if (scaleDenominator != vpScale) {
+            removeCallbacks(settle)
+        } else if (centerE != vpE || centerN != vpN) {
+            removeCallbacks(settle)
+            postDelayed(settle, ViewShift.SETTLE_MS)
         }
+        vpE = centerE; vpN = centerN; vpScale = scaleDenominator
+        val mppE = we / width
+        val mppN = hn / height
         // Bottom-layer raster basemap (Phase 6): shares the 40 MB budget.
-        if (rasterEnabled && rasterLayer != null && width > 0 && height > 0) {
+        val tiff = geoTiffLayer
+        if (rasterEnabled && tiff != null && width > 0 && height > 0) {
+            val (gw, gh) = windowMeters()
+            tiff.draw(canvas, doubleArrayOf(centerE - gw / 2, centerN - gh / 2, centerE + gw / 2, centerN + gh / 2), width, height)
+        } else if (rasterEnabled && rasterLayer != null && width > 0 && height > 0) {
             trimCaches()
             rasterLayer?.draw(canvas, centerE, centerN, scaleDenominator, width, height)
         }
 
-        for (layer in layers) {
-            if (!layer.visible) continue
-            val bmp = layer.cache
-            val big = layer.shapes.size >= CACHE_MIN_SHAPES
-            layer.lastDrawn = ++drawTick
-            if (!big || layer.dirty || bmp == null || bmp.width != width || bmp.height != height) {
-                if (big) {
-                    // Free room before allocating a new full-screen bitmap.
-                    trimCaches(keep = layer)
-                    val b = if (bmp != null && bmp.width == width && bmp.height == height) bmp
-                    else Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
-                    val bc = Canvas(b)
-                    // Clear the cache bitmap before re-rendering: otherwise a
-                    // pan/zoom draws the new shapes over the old ones and they
-                    // trail across the screen. Only ever on the cache bitmap —
-                    // clearing the real canvas would erase the whole map.
-                    bc.drawColor(Color.TRANSPARENT, android.graphics.PorterDuff.Mode.CLEAR)
-                    renderLayer(bc, layer)
-                    layer.cache = b
-                    layer.dirty = false
-                    canvas.drawBitmap(b, 0f, 0f, null)
-                } else {
-                    renderLayer(canvas, layer)
-                }
-            } else {
-                canvas.drawBitmap(bmp, 0f, 0f, null)
-            }
-        }
+        val now = currentView()
+        val (under, live, over) = splitLayers()
+        var wantRender = drawStack(canvas, 0, under, mppE)
+        if (live != null) drawLive(canvas, live, now, mppE)
+        if (drawStack(canvas, 1, over, mppE)) wantRender = true
+        if (wantRender) requestRender()
 
         // selected feature highlight
         selected?.let { (li, s) ->
@@ -426,108 +526,29 @@ class MapCanvasView @JvmOverloads constructor(
         drawOverlays(canvas)
     }
 
-    /**
-     * Render one layer's shapes onto [c] — draw-time simplification (sub-pixel
-     * vertices dropped) and label gating (on-screen only). Called for dirty
-     * layers; clean cached layers blit their bitmap instead.
-     */
-    private fun renderLayer(c: Canvas, layer: MapLayer) {
-        val w = width.toFloat(); val h = height.toFloat()
-        val d = resources.displayMetrics.density
-        val sp = resources.displayMetrics.scaledDensity
-        val (we, hn) = windowMeters()
-        val vx0 = centerE - we / 2 - 10.0; val vx1 = centerE + we / 2 + 10.0
-        val vy0 = centerN - hn / 2 - 10.0; val vy1 = centerN + hn / 2 + 10.0
-        val dashFx = DashPathEffect(floatArrayOf(8 * d, 6 * d), 0f)
-        val dotFx = DashPathEffect(floatArrayOf(1f, 7 * d), 0f)
-        val path = Path()
-        val p1 = FloatArray(2); val p2 = FloatArray(2)
-        val simplifyPx = 1.0f * d
-        val strokePx = maxOf(1f, layer.symbolSizeDp * d)
-        linePaint.color = layer.borderColor
-        linePaint.strokeWidth = strokePx
-        linePaint.pathEffect = when (layer.lineSymbol) {
-            LineSymbol.DASH -> dashFx
-            LineSymbol.DOT -> dotFx
-            else -> null
-        }
-        linePaint.strokeCap = Paint.Cap.ROUND
-        pointPaint.color = layer.color
-        labelPaint.color = layer.labelColor
-        labelPaint.textSize = layer.labelSizeSp * sp
-        for (s in layer.shapes) {
-            if (s.xmax < vx0 || s.xmin > vx1 || s.ymax < vy0 || s.ymin > vy1) continue
-            for (part in s.parts) {
-                path.rewind()
-                var first = true
-                var prevX = 0f; var prevY = 0f
-                for (i in part.indices) {
-                    worldToScreen(part[i][0], part[i][1], if (first) p1 else p2)
-                    val px = if (first) p1[0] else p2[0]
-                    val py = if (first) p1[1] else p2[1]
-                    if (first) {
-                        path.moveTo(px, py)
-                        prevX = px; prevY = py
-                        first = false
-                    } else {
-                        val dx = px - prevX; val dy = py - prevY
-                        if (dx * dx + dy * dy >= simplifyPx * simplifyPx) {
-                            path.lineTo(px, py)
-                            prevX = px; prevY = py
-                        }
-                    }
-                }
-                if (layer.kind == MapLayer.Kind.LINE) {
-                    if (layer.lineSymbol == LineSymbol.DOUBLE_ROAD) {
-                        linePaint.color = layer.borderColor
-                        linePaint.strokeWidth = strokePx + 2.5f * d
-                        linePaint.pathEffect = null
-                        c.drawPath(path, linePaint)
-                        linePaint.color = 0xFFF7F5F0.toInt()
-                        linePaint.strokeWidth = strokePx
-                        c.drawPath(path, linePaint)
-                    } else {
-                        c.drawPath(path, linePaint)
-                    }
-                } else if (layer.kind == MapLayer.Kind.POLYGON) {
-                    path.close()
-                    when (layer.polySymbol) {
-                        PolySymbol.NOFILL -> { /* border only below */ }
-                        PolySymbol.FILL -> {
-                            polyFillPaint.shader = null
-                            polyFillPaint.color = (layer.color and 0x00FFFFFF.toInt()) or 0x80000000.toInt()
-                            c.drawPath(path, polyFillPaint)
-                        }
-                        else -> {
-                            polyFillPaint.shader = hatchShader(layer.polySymbol, layer.color, strokePx)
-                            c.drawPath(path, polyFillPaint)
-                            polyFillPaint.shader = null
-                        }
-                    }
-                    linePaint.color = layer.borderColor
-                    linePaint.strokeWidth = strokePx
-                    linePaint.pathEffect = null
-                    c.drawPath(path, linePaint)
-                } else {
-                    if (part.isNotEmpty()) {
-                        worldToScreen(part[0][0], part[0][1], p1)
-                        drawPointSymbol(c, p1[0], p1[1], layer)
-                        if (s.label.isNotEmpty() && p1[0] in 0f..w && p1[1] in 0f..h) {
-                            labelPaint.color = layer.labelColor
-                            c.drawText(s.label, p1[0] + 7f, p1[1] - 9f, labelHalo)
-                            c.drawText(s.label, p1[0] + 7f, p1[1] - 9f, labelPaint)
-                        }
-                    }
-                }
-            }
-            if (layer.kind == MapLayer.Kind.POLYGON && s.label.isNotEmpty()) {
-                worldToScreen((s.xmin + s.xmax) / 2.0, (s.ymin + s.ymax) / 2.0, p1)
-                if (p1[0] in 0f..w && p1[1] in 0f..h) {
-                    labelPaint.color = layer.labelColor
-                    c.drawText(s.label, p1[0] + 7f, p1[1] - 9f, labelHalo)
-                    c.drawText(s.label, p1[0] + 7f, p1[1] - 9f, labelPaint)
-                }
-            }
+    /** The layer being edited: drawn on the main thread, so a new point shows on the very next frame. */
+    private fun drawLive(canvas: Canvas, layer: MapLayer, now: RenderView, mpp: Double) {
+        val bmp = layer.cache
+        layer.lastDrawn = ++drawTick
+        if (layer.shapes.size < CACHE_MIN_SHAPES) {
+            if (bmp != null) recycleLayer(layer)
+            mainPainter.render(canvas, layer, layer.shapes, now)
+        } else if (layer.dirty || bmp == null || bmp.width != width || bmp.height != height ||
+            layer.cacheScale != scaleDenominator) {
+            // Free room before allocating a new full-screen bitmap.
+            trimCaches(keep = layer)
+            val b = if (bmp != null && bmp.width == width && bmp.height == height) bmp
+            else Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+            // Clear the cache bitmap before re-rendering, or a pan/zoom trails the old shapes.
+            val bc = Canvas(b)
+            bc.drawColor(Color.TRANSPARENT, android.graphics.PorterDuff.Mode.CLEAR)
+            mainPainter.render(bc, layer, layer.shapes, now)
+            layer.cache = b
+            layer.dirty = false
+            layer.cacheE = centerE; layer.cacheN = centerN; layer.cacheScale = scaleDenominator
+            canvas.drawBitmap(b, 0f, 0f, null)
+        } else {
+            drawPlaced(canvas, bmp, layer.cacheE, layer.cacheN, layer.cacheScale, mpp)
         }
     }
 

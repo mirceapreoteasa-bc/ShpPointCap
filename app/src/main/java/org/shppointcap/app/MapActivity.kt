@@ -40,7 +40,10 @@ import org.shppointcap.app.map.LayerVerification
 import org.shppointcap.app.map.SafMapDir
 import org.shppointcap.app.map.Utm
 import org.shppointcap.app.map.ZoneCache
-import org.shppointcap.app.map.raster.GeoTiffReader
+import org.shppointcap.app.map.ViewShift
+import org.shppointcap.app.map.raster.AndroidJpegDecoder
+import org.shppointcap.app.map.raster.GeoTiffLayer
+import org.shppointcap.app.map.raster.PfdByteSource
 import org.shppointcap.app.map.raster.MbTilesReader
 import org.shppointcap.app.map.raster.RasterConfig
 import org.shppointcap.app.map.raster.RasterCrs
@@ -139,6 +142,7 @@ class MapActivity : AppCompatActivity() {
     private var mapDirKey: String? = null
     /** Last raster archive path processed (guards repeat skip toasts). */
     private var loadedRasterPath: String? = null
+    private var rasterOomReported = false
     private var grantPromptShown = false
     private var editing = false
     private var addArm = false
@@ -264,6 +268,8 @@ class MapActivity : AppCompatActivity() {
      * full screen height, so they stay finger-sized instead of collapsing to
      * ~20 px slivers.
      */
+    private var gridPanel: LinearLayout? = null
+
     private fun relayout() {
         val root = rootLayout ?: return
         val left = leftPanel ?: return
@@ -272,6 +278,9 @@ class MapActivity : AppCompatActivity() {
         (left.parent as? ViewGroup)?.removeView(left)
         (mapView.parent as? ViewGroup)?.removeView(mapView)
         root.orientation = if (landscape) LinearLayout.HORIZONTAL else LinearLayout.VERTICAL
+        // Portrait only: in landscape the rows already fill the screen's height beside the map.
+        val scale = if (landscape) 1f else ButtonScale.forModel(android.os.Build.MODEL)
+        (gridPanel?.layoutParams as? LinearLayout.LayoutParams)?.let { it.weight = scale; gridPanel?.layoutParams = it }
         root.addView(
             left,
             if (landscape) {
@@ -280,7 +289,7 @@ class MapActivity : AppCompatActivity() {
                 // mid-word ("Delete_Poi nt").
                 LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 0.66f)
             } else {
-                LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 0.45f)
+                LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, ButtonScale.portraitColumnWeight(scale))
             },
         )
         root.addView(
@@ -352,7 +361,7 @@ class MapActivity : AppCompatActivity() {
         titleRow.addView(titleText, LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         val titleParams = LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, 0, 0.245f)
+            ViewGroup.LayoutParams.MATCH_PARENT, 0, ButtonScale.TITLE_WEIGHT)
 
         // ---- title row: the app name only (the action bar; spec row 1) -------
 
@@ -431,6 +440,7 @@ class MapActivity : AppCompatActivity() {
         left.addView(grid, LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
         leftPanel = left
+        gridPanel = grid
 
         // ---- canvas ------------------------------------------------------------
         mapView = MapCanvasView(this)
@@ -567,7 +577,11 @@ class MapActivity : AppCompatActivity() {
      */
     private fun mapBtn(t: String, onClick: () -> Unit): Button {
         val d = resources.displayMetrics.density
-        val b = Button(this).apply {
+        // No default button style: it inflates a ripple background and a press-shadow animator for each
+        // of the 24 buttons (about 11 ms apiece on the BV5200 at start), and both are replaced below.
+        val b = Button(this, null, 0, 0).apply {
+            gravity = android.view.Gravity.CENTER
+            typeface = android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL)
             text = t
             isAllCaps = false
             // Text grows as far as it can while staying inside the button (never cut off).
@@ -696,10 +710,16 @@ class MapActivity : AppCompatActivity() {
         // natural-zone metres land hundreds of km off on a working-zone map.
         val (e, n) = Utm.wgs84ToUtmZone(loc.latitude, loc.longitude, workingZoneQuick())
         if (mapStarted && ::mapView.isInitialized && !mapView.panning && !viewPinned) {
-            mapView.centerE = e
-            mapView.centerN = n
+            // GPS wobble while standing still is not a move: the marker moves, the map waits until the fix
+            // has drifted a visible distance (each move used to re-render every layer, every second)
+            val (we, _) = mapView.windowMeters()
+            if (ViewShift.shouldFollow(mapView.centerE, mapView.centerN, e, n, we / mapView.width.coerceAtLeast(1),
+                    mapView.width, mapView.height)) {
+                mapView.centerE = e
+                mapView.centerN = n
+                loadViewport(false)
+            }
             mapView.setGpsMarker(e, n, loc.accuracy.toDouble(), true)
-            loadViewport(false)
         }
         updateOverlays()
     }
@@ -1273,6 +1293,7 @@ class MapActivity : AppCompatActivity() {
                 // Raster basemap (Phase 6): load behind the feature flag.
                 val rasterConfig = RasterConfig.parse(projectDocText() ?: "{}")
                 var rasterLayerToSet: RasterLayer? = null
+                var geoTiffToSet: GeoTiffLayer? = null
                 var rasterEnabledToSet = false
                 var rasterToast: String? = null
                 if (rasterConfig.enabled && !rasterConfig.file.isNullOrBlank()) {
@@ -1298,30 +1319,13 @@ class MapActivity : AppCompatActivity() {
                         }
                         loadedRasterPath = path
                     } else if (ext == "tif" || ext == "tiff") {
-                        // GeoTIFF basemap
-                        try {
-                            val bytes = java.io.File(path).readBytes()
-                            val geoReader = GeoTiffReader(bytes)
-                            if (geoReader.lastError != null) {
-                                if (loadedRasterPath != path) rasterToast = "GeoTIFF basemap could not be read: ${geoReader.lastError}"
-                            } else {
-                                val prjText = rasterConfig.crs ?: try {
-                                    val prjPath = path.substringBeforeLast('.') + ".prj"
-                                    java.io.File(prjPath).takeIf { it.exists() }?.readText()
-                                } catch (_: Exception) { null }
-                                val crs = RasterCrs.classify("tiff", emptyMap(), prjText ?: geoReader.epsgCode?.let { "EPSG:$it" }, workingZone())
-                                if (crs != RasterCrs.WEB_MERCATOR && crs != RasterCrs.UTM_MATCH) {
-                                    if (loadedRasterPath != path) rasterToast = "GeoTIFF basemap skipped: unclassifiable CRS"
-                                } else {
-                                    // Store the GeoTIFF reader for rendering
-                                    rasterLayerToSet = null
-                                    rasterEnabledToSet = true
-                                    if (loadedRasterPath != path) rasterToast = "GeoTIFF basemap loaded (${geoReader.width}x${geoReader.height})"
-                                }
-                            }
-                        } catch (e: Exception) {
-                            if (loadedRasterPath != path) rasterToast = "GeoTIFF basemap error: ${e.message}"
+                        // read in place, a few tiles at a time: the basemap can be hundreds of MB
+                        val opened = openGeoTiff(path, rasterConfig.crs)
+                        if (opened.layer != null) {
+                            geoTiffToSet = opened.layer
+                            rasterEnabledToSet = true
                         }
+                        if (loadedRasterPath != path) rasterToast = opened.message
                         loadedRasterPath = path
                     }
                 }
@@ -1335,11 +1339,21 @@ class MapActivity : AppCompatActivity() {
                     // own seq counter, and a GPS fix during the load must not
                     // invalidate this apply.
                     mapLoading = false
-                    if (!mapStarted || isDestroyed) return@runOnUiThread
+                    if (!mapStarted || isDestroyed) { geoTiffToSet?.close(); return@runOnUiThread }
                     if (rasterToast != null) {
                         Toast.makeText(this, rasterToast, Toast.LENGTH_LONG).show()
                     }
                     mapView.rasterLayer = rasterLayerToSet
+                    mapView.geoTiffLayer?.close()
+                    mapView.geoTiffLayer = geoTiffToSet?.apply {
+                        onReady = { mapView.invalidate() }
+                        onFailed = {
+                            if (!rasterOomReported) {
+                                rasterOomReported = true
+                                Toast.makeText(this@MapActivity, "The basemap could not be drawn here (${it.javaClass.simpleName}). Zoom in, or switch the basemap off in Settings.", Toast.LENGTH_LONG).show()
+                            }
+                        }
+                    }
                     mapView.rasterEnabled = rasterEnabledToSet
                     if (build.skipped.isNotEmpty()) {
                         Toast.makeText(
@@ -1395,6 +1409,8 @@ class MapActivity : AppCompatActivity() {
         try { mapView.releaseCaches() } catch (e: Exception) { }
         try { mapView.rasterLayer?.reader?.close() } catch (e: Exception) { }
         mapView.rasterLayer = null
+        mapView.geoTiffLayer?.close()
+        mapView.geoTiffLayer = null
         mapView.rasterEnabled = false
         mapView.started = false
         mapView.editing = false
@@ -1416,6 +1432,51 @@ class MapActivity : AppCompatActivity() {
     private fun closeMap() {
         if (editing && dirty) promptSaveEdits { shutdownMap() }
         else shutdownMap()
+    }
+
+    private class OpenedGeoTiff(val layer: GeoTiffLayer?, val message: String)
+
+    /**
+     * Worker thread. [path] is the content:// address Settings stored when the file was picked, or (older
+     * projects) a plain file path. The CRS comes from Settings, else the .prj beside the file (looked for in
+     * the data folder too), else the GeoTIFF's own EPSG code; the basemap must be in the working UTM zone.
+     */
+    private fun openGeoTiff(path: String, crsSetting: String?): OpenedGeoTiff {
+        val name = if (path.startsWith("content://"))
+            Uri.decode(Uri.parse(path).lastPathSegment ?: path).substringAfterLast('/').substringAfterLast(':')
+        else File(path).name
+        // A project file copied from another phone names the basemap by an address this install was never given
+        // the right to read: the same file name in the layers folder (which it can read) is used instead.
+        val pfd = runCatching {
+            if (path.startsWith("content://")) contentResolver.openFileDescriptor(Uri.parse(path), "r")
+            else android.os.ParcelFileDescriptor.open(File(path), android.os.ParcelFileDescriptor.MODE_READ_ONLY)
+        }.getOrNull()
+            ?: runCatching { mapDir?.openReadDescriptor(name) }.getOrNull()
+            ?: return OpenedGeoTiff(null, "GeoTIFF basemap $name could not be opened: put it in the layers folder or pick it again in Settings")
+        val src = PfdByteSource(pfd, pfd.statSize)
+        try {
+            val pyramid = org.gcap.core.raster.GeoTiffPyramid.open(src, AndroidJpegDecoder())
+                ?: run { src.close(); return OpenedGeoTiff(null, "GeoTIFF basemap could not be read: $name") }
+            pyramid.unsupported()?.let { src.close(); return OpenedGeoTiff(null, "GeoTIFF basemap not supported: ${it.reason}") }
+            if (pyramid.worldBounds() == null) {
+                src.close(); return OpenedGeoTiff(null, "GeoTIFF basemap has no georeference: $name")
+            }
+            val prjName = name.substringBeforeLast('.') + ".prj"
+            val prjText = crsSetting
+                ?: runCatching { mapDir?.readFile(prjName)?.toString(Charsets.UTF_8) }.getOrNull()
+                ?: runCatching { if (!path.startsWith("content://")) File(File(path).parentFile, prjName).takeIf { it.exists() }?.readText() else null }.getOrNull()
+                ?: pyramid.epsgCode?.let { "EPSG:$it" }
+            val crs = RasterCrs.classify("tiff", emptyMap(), prjText, workingZone())
+            if (crs != RasterCrs.UTM_MATCH) {
+                src.close()
+                return OpenedGeoTiff(null, "GeoTIFF basemap skipped: it must be in the working UTM zone ($name)")
+            }
+            val levels = pyramid.levels.size - 1
+            return OpenedGeoTiff(GeoTiffLayer(path, pyramid, src), "Basemap $name" + if (levels > 0) " ($levels overviews)" else " (no overviews: slow when zoomed out)")
+        } catch (e: Exception) {
+            src.close()
+            return OpenedGeoTiff(null, "GeoTIFF basemap error: ${e.message}")
+        }
     }
 
     private fun zoomIn() {

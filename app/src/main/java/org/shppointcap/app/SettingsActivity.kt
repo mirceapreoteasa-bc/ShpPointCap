@@ -83,7 +83,17 @@ class SettingsActivity : AppCompatActivity() {
         val displayName = queryDisplayName(uri) ?: uri.lastPathSegment ?: ""
         val format = RasterFormat.classify(displayName)
         if (format == RasterFormat.GEOTIFF) {
-            Toast.makeText(this, "GeoTIFF is not supported directly. Convert to MBTiles offline and re-pick.", Toast.LENGTH_LONG).show()
+            // read in place (it can be hundreds of MB): keep the right to open it after a restart
+            try {
+                contentResolver.takePersistableUriPermission(uri, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            } catch (e: SecurityException) {
+                Toast.makeText(this, "This file cannot be kept open across restarts; pick it from the phone's storage", Toast.LENGTH_LONG).show()
+                return@registerForActivityResult
+            }
+            rasterFile = uri.toString()
+            rasterCrs = null
+            rasterFileLabel?.text = rasterLabelOf(rasterFile)
+            Toast.makeText(this, "Basemap set: $displayName", Toast.LENGTH_SHORT).show()
             return@registerForActivityResult
         }
         if (format != RasterFormat.MBTILES) {
@@ -105,13 +115,21 @@ class SettingsActivity : AppCompatActivity() {
                 if (ok) {
                     rasterFile = cacheFile.absolutePath
                     rasterCrs = null
-                    rasterFileLabel?.text = rasterFile ?: "(none)"
+                    rasterFileLabel?.text = rasterLabelOf(rasterFile)
                     Toast.makeText(this, "Raster file copied", Toast.LENGTH_SHORT).show()
                 } else {
                     Toast.makeText(this, "Raster copy failed", Toast.LENGTH_LONG).show()
                 }
             }
         }.start()
+    }
+
+    /** The file name, without a storage query (Settings is drawn on the main thread). */
+    private fun rasterLabelOf(file: String?): String = when {
+        file == null -> "(none)"
+        file.startsWith("content://") ->
+            Uri.decode(Uri.parse(file).lastPathSegment ?: file).substringAfterLast('/').substringAfterLast(':')
+        else -> file
     }
 
     private fun queryDisplayName(uri: Uri): String? {
@@ -331,20 +349,20 @@ class SettingsActivity : AppCompatActivity() {
         // Raster basemap (Phase 6)
         list.addView(settingRow(
             "Raster basemap enabled",
-            "Show an offline MBTiles basemap under vector layers.",
+            "Show an offline basemap (GeoTIFF or MBTiles) under vector layers.",
             android.widget.CheckBox(this).apply {
                 isChecked = rasterEnabledState
                 setOnCheckedChangeListener { _, v -> rasterEnabledState = v }
             },
         ))
         val rasterLabel = TextView(this).apply {
-            text = rasterFile ?: "(none)"
+            text = rasterLabelOf(rasterFile)
             textSize = 12f
         }
         rasterFileLabel = rasterLabel
         list.addView(settingRow(
-            "Raster MBTiles file",
-            "Pick an .mbtiles archive (copied to app cache).",
+            "Raster basemap file",
+            "Pick a GeoTIFF in the working UTM zone (read in place, with its .prj in the data folder) or an .mbtiles archive (copied to app cache).",
             rasterLabel,
             actionButton("Pick…").apply {
                 setOnClickListener {
@@ -366,6 +384,7 @@ class SettingsActivity : AppCompatActivity() {
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f,
             ),
         )
+        fitToSystemBars(root)
         setContentView(root)
     }
 

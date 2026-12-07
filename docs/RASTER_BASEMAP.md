@@ -15,22 +15,33 @@ Raster sources in UTM or Albers must be converted to MBTiles (Web Mercator) firs
 archive whose sidecar declares a UTM zone differing from the working zone is skipped with
 a toast (`UTM_MISMATCH`).
 
-## GeoTIFF policy (RB-04)
+## GeoTIFF basemaps (2026-12-06)
 
-GeoTIFF is **not decoded directly in v1**. Convert offline and re-pick:
+A GeoTIFF in the working UTM zone is drawn directly, read in place:
 
-- `gdal_translate -of MBTILES input.tif output.mbtiles`
-- QGIS "Generate XYZ tiles (MBTiles)"
+- **Picking it:** Settings → Raster basemap file → pick the `.tif`. The app keeps the file's content://
+  address with a persistable read grant, and does not copy it. Older projects may hold a plain file path,
+  which still works.
+- **Reading it:**
+  - The reader is `gcap-core` `org.gcap.core.raster` (`GeoTiff`, `GeoTiffPyramid`), the same files as
+    Forest Navigator's.
+  - It handles stripped and tiled files, with none, LZW, Deflate, PackBits or JPEG (incl. YCbCr)
+    compression.
+  - It reads only the tiles under the screen, through one open file descriptor (`PfdByteSource`).
+  - It uses the internal overviews: zoomed out, the coarsest level still as sharp as the screen is read
+    (`BasemapWindow.plan`).
+- **CRS:** taken from the Settings CRS if set, else from `<name>.prj` in the data folder, else from the
+  GeoTIFF's own EPSG code. Anything but the working UTM zone is refused with a toast. Web Mercator
+  GeoTIFFs are not drawn; use MBTiles for those.
+- **Drawing it:** `GeoTiffLayer` decodes on one worker thread, newest view first, and the canvas keeps
+  drawing the last decoded screen, moved and scaled, until the new one is ready.
+- **Files with no overviews** still work, but zoomed out they read the whole image. Add overviews with
+  `gdaladdo`.
 
-Selecting a `.tif`/`.tiff` in Settings shows a toast:
-"GeoTIFF is not supported directly. Convert to MBTiles offline and re-pick."
-and does not change the configured raster file.
-
-### Optional future path
-
-Direct GeoTIFF decode may be added later using `mil.nga:tiff` 3.0.0 (Maven Central, MIT,
-Android-targeted, no JNI). Package legitimacy: approved for RB-04 only. It is not added
-in this phase.
+The Lower Mainland basemap built by Forest Navigator's `tools/basemap/build_basemap.sh`
+(`lower_mainland_mtb_5m.tif` + `.prj`, 164 MB, 5 m, JPEG, overviews to 320 m) is the intended one: copy
+both files into `Documents/SHP_CAP`. On this machine the test `BasemapRealDataTest` reads it the way the
+phone does: open in 9 ms (179 KB read); a whole-area screen in 61 ms (173 KB); 1:17 500 in 9 ms (23 KB).
 
 ## Memory limits (D-04)
 

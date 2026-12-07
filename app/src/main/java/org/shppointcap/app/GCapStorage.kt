@@ -125,7 +125,7 @@ class SafStorage(
 
     private fun refreshChildren(): Map<String, DocumentFile> {
         val map = try {
-            rootDoc?.listFiles()?.mapNotNull { f -> f.name?.let { it to f } }?.toMap()
+            rootDoc?.let { org.shppointcap.app.map.SafListing.children(context, it) }
         } catch (e: Exception) { null }.orEmpty()
         childrenCache = map
         return map
@@ -133,7 +133,7 @@ class SafStorage(
 
     private fun child(name: String): DocumentFile? = try {
         (childrenCache ?: refreshChildren())[name]
-            ?: rootDoc?.findFile(name) // fallback: file appeared outside the app
+            ?: (if (childrenCache != null) refreshChildren()[name] else null) // appeared outside the app
     } catch (e: Exception) { null }
 
     private fun subDir(subFolder: String): DocumentFile? = try {
@@ -157,11 +157,27 @@ class SafStorage(
         } catch (e: Exception) { emptyList() }
 
     override fun readBytes(name: String): ByteArray? =
-        try {
+        directRead(name) ?: try {
             child(name)?.let { f ->
                 resolver.openInputStream(f.uri)?.use { it.readBytes() }
             }
         } catch (e: Exception) { null }
+
+    /**
+     * Opens [name] by its address, without listing the folder. Listing the 144-file data folder takes
+     * about 0.5 s on the BV5200, and the map reads the project file at every start and every return
+     * from Settings. The address is guessed the way the phone's own storage names files (folder id +
+     * "/" + name); another provider simply refuses it, and then the folder is listed as before.
+     * Only before the first listing: once listed, the listing is the authority.
+     */
+    private fun directRead(name: String): ByteArray? {
+        if (childrenCache != null || name.contains('/')) return null
+        return try {
+            val parentId = DocumentsContract.getTreeDocumentId(treeUri)
+            val uri = DocumentsContract.buildDocumentUriUsingTree(treeUri, "$parentId/$name")
+            resolver.openInputStream(uri)?.use { it.readBytes() }
+        } catch (e: Exception) { null }
+    }
 
     override fun writeBytes(name: String, bytes: ByteArray): Boolean =
         try {

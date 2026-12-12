@@ -1,8 +1,8 @@
 # Forest Point Collector: user guide
 
-This guide explains how to set up the layers folder and create point and line layers.
-It was written from the app's screen labels and messages. Check it on your phone and
-tell us what differs.
+This guide explains how to set up the layers folder, create and check layers, and collect
+points and tracks on the map. It was written from the app's screen labels and messages
+(updated 11 December 2026). Check it on your phone and tell us what differs.
 
 ## 1. Install the app
 There are two installers:
@@ -69,23 +69,77 @@ Messages you may see:
 4. Save. The app writes the `.shp`, `.shx`, `.dbf`, `.prj` and `.cpg` files into the layers folder.
 
 ## 5. Check the layers
-In **Settings**, tap **Verify…** in the **Verify layers** row. It checks that each `.shp` has its
-sidecar files, a readable header, a known coordinate system, and matches the project.
+In **Settings** there are three checks. None of them changes anything until you confirm a fix.
+- **Verify layers → Verify…** checks that each `.shp` has its sidecar files (`.shx`, `.dbf`, `.prj`)
+  and a readable header, and reports per layer.
+- **Verify data → Verify…** reads every layer, one at a time, and reports its coordinate system,
+  UTM zone and record count, any coordinate-system conflicts with the working zone, and any problems
+  in its data. A warning such as "Missing required field 'Name'" is about the data, not a fault in the app.
+- **Heal layers → Heal…** looks for problems it knows how to fix ("Checking layer 3 of 21") and lists
+  them. Each fix is applied only after you tap **Confirm fix**. If nothing needs fixing it says
+  "No issues found". Stop editing before you use it.
+
+Each check shows a box such as "Checking layer 11 of 21" while it works.
 
 ## 6. Use the layers on the map
-1. Go back to the main screen and tap **Start_MAP**. The map loads the layers from the folder.
+### The main page
+The buttons, four across:
+
+| | | | |
+|---|---|---|---|
+| **Start_MAP** | **Layer settings** | **Select feature** | **Start Editing** |
+| **Close_MAP** | **Add layer** | **Unselect feature** | **Stop Editing** |
+| **Settings** | **Remove layer** | **Add_Point** | **Editable layer** |
+| **EXIT** | **Go to…** | **Delete_Point** | **Undo last edit** |
+| **Pan** | **Record track** | **Stop recording track** | **Save Edits** |
+| **Center at your location** | **Zoom_IN** | **Zoom_OUT** | **MOB** |
+
+### Start the map
+1. Tap **Start_MAP**. The map loads the layers from the folder.
 2. If you changed the layers folder, tap **Close_MAP**, then **Start_MAP** again. The app
    asks you to do this after a change.
-3. Choose the layer to edit in the **Editable layer** setting, then tap **Start Editing**.
-   Tap the map to add a point, and **Save Edits** to write them to the layer.
-4. **MOB** saves a point with the current GPS position into `POINTS.shp`.
-   Start_MAP must have been run first, and the app says "No GPS fix yet" until it has a position.
+
+### Layers on the map
+- **Layer settings** turns layers on or off and changes their style.
+- **Add layer** copies one or more picked layers (the `.shp` and the files that go with it) into the
+  layers folder, so they stay there and show in Layer settings like the others.
+- **Remove layer** hides a layer from this map. Its files are kept, and Layer settings shows it as OFF.
+
+### Editing points
+1. Tap **Editable layer** and choose the point layer to edit (stop editing first if you are already
+   editing).
+2. Tap **Start Editing**.
+3. **Add_Point**, then tap the map to place the point. Turn panning off first: if the map is in Pan
+   mode, tap **Center at your location**.
+4. To delete a point: **Select feature**, tap the point ("Selected"), then **Delete_Point**. Only points
+   of the layer being edited can be deleted. **Unselect feature** clears the selection.
+5. **Undo last edit** takes back the last change ("Last edit undone").
+6. **Save Edits** writes the edits to the layer. They are also saved automatically every 40 seconds
+   (Settings → Save Edits every … seconds).
+7. **Stop Editing** asks whether to save the last edits, discard them, or cancel.
+
+### Finding a point
+**Go to…** lists the points of the Go to layer (by default `Ground_Call.shp`, labelled by its
+`Call_Num` column) and takes the map to the one you pick. The layer and column are set in Settings.
+
+### MOB
+**MOB** saves a point with the current GPS position into `POINTS.shp` ("MOB saved: …").
+Start_MAP must have been run first, and the app says "No GPS fix yet" until it has a position.
+
+### Recording a track
+1. Tap **Record track** once the GPS has a position. The app confirms "Recording track → track".
+2. Points are added at the interval set in Settings (**Record track interval … seconds** and
+   **Minimum distance … meters in track**). A sudden jump far from the last point is left out.
+3. Tap **Stop recording track** to save it into the track layer. A track with only one point is not
+   saved.
 
 ### Zooming, panning and following the GPS
-- **Zoom_IN / Zoom_OUT:** the map first shows the layers enlarged or shrunk, slightly blurred, and
-  redraws them sharp a moment later.
-- **Pan:** drag the map. The layers move with your finger and are redrawn sharp a quarter of a second
-  after you stop.
+- **Zoom_IN / Zoom_OUT** step through the scales listed in Settings (**Available scales for zoom
+  functions**). The map first shows the layers enlarged or shrunk, slightly blurred, and redraws them
+  sharp a moment later. North always stays up.
+- **Pan:** turns on Pan mode ("Pan on - drag the map"). The layers move with your finger and are redrawn
+  sharp a quarter of a second after you stop.
+- **Center at your location** puts the map back on your position and turns Pan mode off.
 - **Following the GPS:** the map re-centres on your position only once you have moved about 4 % of the
   screen width from the centre (about 20 m at 1:10 000). The red cross follows you on every fix.
 - **The layer you are editing** is always drawn at once, so a new point appears straight away.
@@ -108,6 +162,13 @@ On the new phone:
 - **Add Point layer:** default target for Add_Point (default `XGV_MP.shp`).
 - **MOB point collection layer:** fixed to `POINTS.shp`.
 - **Track line collection layer:** target for recorded tracks (default `track.shp`).
+- **Record track interval … seconds / Minimum distance … meters in track:** how often a track point
+  is added.
+- **GPS accuracy threshold (metres):** a MOB or track point is not recorded when the GPS is less accurate than this ("GPS accuracy … exceeds threshold … - not recorded").
+- **Available scales for zoom functions / Default Scale:** the scales Zoom_IN and Zoom_OUT step
+  through, and the scale the map opens at.
+- **Default layer for "Go to …" / Search value in .dbf "Go to…" layer:** the layer and column
+  Go to… lists (default `Ground_Call.shp`, `Call_Num`).
 - **Save Map Settings / Save Map As:** saves the settings into a named map file. Default name is "mirshp".
 - **Raster basemap enabled / Raster basemap file:** see section 3.
 - **Restore default settings:** resets the settings to the shipped defaults and keeps the layer list.

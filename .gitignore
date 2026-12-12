@@ -6,7 +6,9 @@ local.properties
 *.apk
 *.keystore
 archive/
-release/
+# release/: only the current standard APK (Android 8+, e.g. the Android 12 BV5200) is kept in git; the BV9800 APK and release/archive/ stay local
+release/*
+!release/app-standard-debug.apk
 graphify-out/
 
 # local copy of the Gradle 8.9 download (130 MB, over GitHub's 100 MB limit)

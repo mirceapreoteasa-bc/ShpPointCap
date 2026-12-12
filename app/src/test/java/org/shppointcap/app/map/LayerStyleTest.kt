@@ -352,4 +352,16 @@ class LayerStyleTest {
         // dropped from the Layer settings list (self-healing on next Save).
         assertTrue(res.ordered.all { it.spec == specs[0] })
     }
+
+    @Test
+    fun gpsAverageReadingsRoundTripsAndDefaults() {
+        val doc = LayerStyle.docWithSettings(null, LayerStyle.Settings(gpsAverageReadings = 100))
+        assertEquals(100, LayerStyle.parseSettings(doc).gpsAverageReadings)
+        // older project files have no such key: the default applies
+        assertEquals(LayerStyle.DEFAULT_GPS_AVERAGE_READINGS, LayerStyle.parseSettings("""{"settings":{}}""").gpsAverageReadings)
+        // nonsense values are kept in range
+        assertEquals(1, LayerStyle.parseSettings("""{"settings":{"gpsAverageReadings":0}}""").gpsAverageReadings)
+        assertEquals(LayerStyle.MAX_GPS_AVERAGE_READINGS,
+            LayerStyle.parseSettings("""{"settings":{"gpsAverageReadings":999999}}""").gpsAverageReadings)
+    }
 }

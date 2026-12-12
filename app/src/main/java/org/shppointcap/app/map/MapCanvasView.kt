@@ -453,7 +453,9 @@ class MapCanvasView @JvmOverloads constructor(
         // cache (cheap to redraw) to bound memory on 3 GB phones.
         // A zoom shows the cached layers scaled and renders them again at once, in the background; a move
         // (pan, following the GPS) shifts them and renders once the view has been still for a moment.
-        if (scaleDenominator != vpScale) {
+        if (gestureActive) {
+            removeCallbacks(settle) // rendered once the fingers lift (endGesture)
+        } else if (scaleDenominator != vpScale) {
             removeCallbacks(settle)
         } else if (centerE != vpE || centerN != vpN) {
             removeCallbacks(settle)
@@ -477,7 +479,7 @@ class MapCanvasView @JvmOverloads constructor(
         var wantRender = drawStack(canvas, 0, under, mppE)
         if (live != null) drawLive(canvas, live, now, mppE)
         if (drawStack(canvas, 1, over, mppE)) wantRender = true
-        if (wantRender) requestRender()
+        if (wantRender && !gestureActive) requestRender()
 
         // selected feature highlight
         selected?.let { (li, s) ->
@@ -533,6 +535,9 @@ class MapCanvasView @JvmOverloads constructor(
         if (layer.shapes.size < CACHE_MIN_SHAPES) {
             if (bmp != null) recycleLayer(layer)
             mainPainter.render(canvas, layer, layer.shapes, now)
+        } else if (gestureActive && bmp != null && bmp.width == width && bmp.height == height) {
+            // two fingers down: stretch and move the last image, render it again when they lift
+            drawPlaced(canvas, bmp, layer.cacheE, layer.cacheN, layer.cacheScale, mpp)
         } else if (layer.dirty || bmp == null || bmp.width != width || bmp.height != height ||
             layer.cacheScale != scaleDenominator) {
             // Free room before allocating a new full-screen bitmap.
@@ -634,38 +639,148 @@ class MapCanvasView @JvmOverloads constructor(
     private var downY = 0f
     private var lastX = 0f
     private var lastY = 0f
+    /** Pointer the one-finger pan follows; changes when that finger lifts and another stays down. */
+    private var panPointerId = MotionEvent.INVALID_POINTER_ID
+    /** A second finger touched during this touch sequence: lifting the last finger is not a tap. */
+    private var multiTouched = false
+
+    /** Zoom limits for the two-finger zoom (Settings zoom min/max); the host sets them at Start_MAP. */
+    var minScale: Int = 500
+    var maxScale: Int = 400000
 
     /**
-     * Tap (quick touch, no pan mode) selects/adds; in [panning] mode a drag
-     * translates the map and never taps. Follow mode ignores drags — the map
-     * stays centred on the fix / Go-to point until Pan is armed.
+     * Fired once per gesture when two fingers move the map (not just zoom it) while it is following
+     * the GPS: the host stops following, or the next fix would pull the map straight back.
+     */
+    var onGesturePan: (() -> Unit)? = null
+
+    /** Fired when a two-finger gesture ends, so the host loads the layers for the new view. */
+    var onGestureEnd: (() -> Unit)? = null
+
+    /** The host follows the GPS (no Pan, no Go-to pin): a pinch zooms about the centre until the fingers move. */
+    var followingGps: () -> Boolean = { false }
+
+    // Two-finger gesture: the state it started from (re-based when it turns from a zoom into a pan).
+    private var gesture = false
+    private var gesturePanning = false
+    private var gStartE = 0.0
+    private var gStartN = 0.0
+    private var gStartScale = 0
+    private var gStartFx = 0f
+    private var gStartFy = 0f
+    private var gStartSpan = 0f
+
+    /** While two fingers are down the layers are only moved and stretched, never rendered again. */
+    private val gestureActive get() = gesture
+
+    private fun midX(e: MotionEvent): Float = (e.getX(0) + e.getX(1)) / 2f
+    private fun midY(e: MotionEvent): Float = (e.getY(0) + e.getY(1)) / 2f
+    private fun span(e: MotionEvent): Float = kotlin.math.hypot(e.getX(0) - e.getX(1), e.getY(0) - e.getY(1))
+
+    private fun beginGesture(e: MotionEvent) {
+        gesture = true
+        gStartE = centerE; gStartN = centerN; gStartScale = scaleDenominator
+        gStartFx = midX(e); gStartFy = midY(e); gStartSpan = span(e)
+    }
+
+    private fun moveGesture(e: MotionEvent) {
+        if (e.pointerCount < 2) return
+        val fx = midX(e); val fy = midY(e)
+        val slop = android.view.ViewConfiguration.get(context).scaledTouchSlop
+        if (!gesturePanning && followingGps() &&
+            kotlin.math.hypot(fx - gStartFx, fy - gStartFy) > slop) {
+            // the pinch became a drag: stop following and carry on from where the map is now
+            gesturePanning = true
+            onGesturePan?.invoke()
+            gStartE = centerE; gStartN = centerN; gStartScale = scaleDenominator
+            gStartFx = fx; gStartFy = fy; gStartSpan = span(e)
+        }
+        val scale = PinchZoom.scaleFor(gStartScale, gStartSpan, span(e), minScale, maxScale)
+        if (followingGps() && !gesturePanning) {
+            scaleDenominator = scale // zoom about the centre, so the map stays on the GPS fix
+        } else {
+            val c = PinchZoom.centreFor(gStartE, gStartN, gStartScale, gStartFx, gStartFy, scale, fx, fy, width, height)
+            centerE = c[0]; centerN = c[1]
+            scaleDenominator = scale
+        }
+        invalidate()
+        onPan?.invoke()
+    }
+
+    private fun endGesture() {
+        if (!gesture) return
+        gesture = false
+        gesturePanning = false
+        // the layers were only stretched and moved while the fingers were down: render them for the new view
+        removeCallbacks(settle)
+        settle.run()
+        onGestureEnd?.invoke()
+    }
+
+    /** Start following [pointerIndex] for the one-finger Pan-mode drag. */
+    private fun trackPointer(e: MotionEvent, pointerIndex: Int) {
+        panPointerId = e.getPointerId(pointerIndex)
+        lastX = e.getX(pointerIndex); lastY = e.getY(pointerIndex)
+    }
+
+    /**
+     * One finger: a quick touch (no Pan mode) selects/adds; in [panning] mode a drag translates the map
+     * and never taps. Outside Pan mode a one-finger drag does nothing, so a slipped tap never moves the map.
+     * Two fingers, in every mode: spread/pinch zooms about the fingers, moving them pans, north stays up.
      */
     override fun onTouchEvent(event: MotionEvent): Boolean {
         if (!started) return false
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 downX = event.x; downY = event.y
-                lastX = event.x; lastY = event.y
+                multiTouched = false
+                trackPointer(event, 0)
+                return true
+            }
+            MotionEvent.ACTION_POINTER_DOWN -> {
+                multiTouched = true
+                if (event.pointerCount == 2) beginGesture(event)
                 return true
             }
             MotionEvent.ACTION_MOVE -> {
+                if (gesture) { moveGesture(event); return true }
+                if (event.pointerCount >= 2) { beginGesture(event); return true } // 3 fingers -> 2
                 if (!panning) return true
+                val i = event.findPointerIndex(panPointerId)
+                if (i < 0) { trackPointer(event, 0); return true }
                 val (we, hn) = windowMeters()
-                centerE -= (event.x - lastX) * (we / width)
-                centerN += (event.y - lastY) * (hn / height)
-                lastX = event.x; lastY = event.y
+                centerE -= (event.getX(i) - lastX) * (we / width)
+                centerN += (event.getY(i) - lastY) * (hn / height)
+                lastX = event.getX(i); lastY = event.getY(i)
                 invalidate()
                 onPan?.invoke()
                 return true
             }
+            MotionEvent.ACTION_POINTER_UP -> {
+                // the gesture uses the first two pointers; when one lifts it ends, and a Pan-mode drag
+                // carries on with a finger still down (without jumping to it)
+                endGesture()
+                val up = event.actionIndex
+                val keep = (0 until event.pointerCount).firstOrNull { it != up } ?: 0
+                trackPointer(event, keep)
+                return true
+            }
             MotionEvent.ACTION_UP -> {
-                if (!panning) {
+                endGesture()
+                if (!panning && !multiTouched) {
                     val slop = android.view.ViewConfiguration.get(context).scaledTouchSlop
                     if (kotlin.math.hypot(event.x - downX, event.y - downY) <= slop) {
                         val w = screenToWorld(event.x, event.y)
                         onMapTap?.invoke(w[0], w[1])
                     }
                 }
+                panPointerId = MotionEvent.INVALID_POINTER_ID
+                return true
+            }
+            MotionEvent.ACTION_CANCEL -> {
+                endGesture()
+                multiTouched = false
+                panPointerId = MotionEvent.INVALID_POINTER_ID
                 return true
             }
         }

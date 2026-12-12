@@ -62,6 +62,7 @@ class SettingsActivity : AppCompatActivity() {
     private var mobLayer = "POINTS"
     private var trackLayer = "track"
     private var gpsAccuracyThresholdM = "10"
+    private var gpsAverageReadings = LayerStyle.DEFAULT_GPS_AVERAGE_READINGS.toString()
 
     // Raster basemap (Phase 6)
     private var rasterEnabledState = false
@@ -193,6 +194,7 @@ class SettingsActivity : AppCompatActivity() {
         mobLayer = cur.mobLayer
         trackLayer = cur.trackLayer
         gpsAccuracyThresholdM = cur.gpsAccuracyThresholdM.let { if (it == it.toLong().toDouble()) it.toLong().toString() else it.toString() }
+        gpsAverageReadings = cur.gpsAverageReadings.toString()
 
         val rasterCfg = RasterConfig.parse(pre.doc ?: "{}")
         rasterEnabledState = rasterCfg.enabled
@@ -262,6 +264,24 @@ class SettingsActivity : AppCompatActivity() {
             },
         ))
 
+        list.addView(settingRow(
+            "Point layer report",
+            "Text list of every point in the layers points are collected in (Add_Point layer and MOB layer): " +
+                "name, x, y, z, UTM zone or other CRS. Written beside each layer as <layer>_report.txt.",
+            actionButton("Report…").apply {
+                setOnClickListener { pointLayerReport() }
+            },
+        ))
+
+        list.addView(settingRow(
+            "GPS signal",
+            "Live report: satellites used and seen per system (GPS, Galileo, GLONASS, BeiDou…), how high " +
+                "in the sky, signal strength, and the precision to expect here.",
+            actionButton("Check…").apply {
+                setOnClickListener { GpsSignalDialog.show(this@SettingsActivity) }
+            },
+        ))
+
         // Display labels; persisted values are "" / "WGS84" / "UTM Zone NN".
         val crsOptions = listOf("Auto (first layer)", "WGS84 (auto zone)") +
             LayerStyle.CRS_OPTIONS.filter { it != "WGS84" }
@@ -293,6 +313,14 @@ class SettingsActivity : AppCompatActivity() {
             "GPS accuracy threshold (metres)",
             "Refuse to record a point when the fix accuracy exceeds this value. Default 10.",
             numEdit(gpsAccuracyThresholdM, "10") { gpsAccuracyThresholdM = it },
+        ))
+
+        list.addView(settingRow(
+            "GPS point collected uses at least … GPS readings",
+            "Add_Point → At GPS location: stay on the spot until this many GPS readings are in " +
+                "(each within the accuracy threshold above); the point is saved at their average. " +
+                "About one reading per second. 1 = a single reading. Default ${LayerStyle.DEFAULT_GPS_AVERAGE_READINGS}.",
+            numEdit(gpsAverageReadings, LayerStyle.DEFAULT_GPS_AVERAGE_READINGS.toString()) { gpsAverageReadings = it },
         ))
 
         val scaleLabels = LayerStyle.FIXED_SCALES.map { "1:$it" }
@@ -581,6 +609,8 @@ class SettingsActivity : AppCompatActivity() {
             mobLayer = mobLayer,
             trackLayer = trackLayer,
             gpsAccuracyThresholdM = gpsAccuracyThresholdM.toDoubleOrNull() ?: 10.0,
+            gpsAverageReadings = (gpsAverageReadings.trim().toDoubleOrNull()?.toInt()
+                ?: LayerStyle.DEFAULT_GPS_AVERAGE_READINGS).coerceIn(1, LayerStyle.MAX_GPS_AVERAGE_READINGS),
         )
     }
 
@@ -665,7 +695,11 @@ class SettingsActivity : AppCompatActivity() {
     /** Adapter so ShpAuxiliaryExporter writes .prj/.cpg/.xml/.apl next to the shapefiles. */
     private fun mapAuxStorage(): org.gcap.core.GCapStorage = object : org.gcap.core.GCapStorage {
         override fun listDatNames() = emptyList<String>()
-        override fun readBytes(name: String) = mapDir.readFile(name)
+        override fun readBytes(name: String): ByteArray? {
+            val bare = name.substringAfterLast('/')
+            val real = mapDir.listFiles().firstOrNull { it.equals(bare, true) } ?: return null
+            return mapDir.readFile(real)
+        }
         override fun writeBytes(name: String, bytes: ByteArray): Boolean {
             val existing = mapDir.listFiles().firstOrNull { it.equals(name, true) }
             return if (existing != null) mapDir.overwriteFile(existing, bytes)
@@ -1049,6 +1083,63 @@ class SettingsActivity : AppCompatActivity() {
             .setPositiveButton("OK", null)
             .show()
     }
+    // ---- point layer report ---------------------------------------------------
+
+    /** Settings → Point layer report: <layer>_report.txt for the Add_Point and MOB layers. */
+    private fun pointLayerReport() {
+        val wanted = listOf(addPointLayer, mobLayer).map { it.trim() }.filter { it.isNotEmpty() }
+            .distinctBy { it.lowercase() }
+        ProgressRun.run(this, "Point layer report", "Reading the layers…", { progress ->
+            val names = mapDir.listFiles()
+            val stamp = java.text.SimpleDateFormat("yyyy-MM-dd HH:mm", java.util.Locale.US).format(java.util.Date())
+            val done = ArrayList<Pair<String, org.shppointcap.app.map.PointReport.Result>>()
+            val missing = ArrayList<String>()
+            for ((i, layer) in wanted.withIndex()) {
+                val shp = LayerImport.findShp(names, layer)
+                if (shp == null) { missing.add(layer); continue }
+                val stem = LayerImport.stemOf(shp)
+                progress("Layer ${i + 1} of ${wanted.size}: $stem")
+                fun side(ext: String) = names.firstOrNull { LayerImport.stemOf(it).equals(stem, true) && it.endsWith(".$ext", true) }
+                val shpBytes = mapDir.readFile(shp) ?: throw java.io.IOException("cannot read $shp")
+                val dbf = side("dbf")?.let { mapDir.readFile(it) }
+                val prj = side("prj")?.let { mapDir.readFile(it)?.toString(Charsets.US_ASCII) }
+                val r = org.shppointcap.app.map.PointReport.build(shp, shpBytes, dbf, prj, stamp)
+                val out = "${stem}_report.txt"
+                val bytes = r.text.toByteArray(Charsets.UTF_8)
+                val existing = mapDir.listFiles().firstOrNull { it.equals(out, true) }
+                val ok = if (existing != null) mapDir.overwriteFile(existing, bytes) else mapDir.createFile(out, bytes)
+                if (!ok) throw java.io.IOException("cannot write $out")
+                done.add(out to r)
+            }
+            done to missing
+        }) { result ->
+            val res = result.getOrNull()
+            if (res == null) {
+                Toast.makeText(this, "Point layer report failed: ${result.exceptionOrNull()?.message ?: "unknown problem"}", Toast.LENGTH_LONG).show()
+                return@run
+            }
+            val (done, missing) = res
+            val head = StringBuilder()
+            for ((file, r) in done) head.append("$file: ${r.points} point${if (r.points == 1) "" else "s"}\n")
+            for (m in missing) head.append("$m: no such layer in the Layers folder\n")
+            if (done.isEmpty() && missing.isEmpty()) head.append("No Add_Point or MOB layer is set.\n")
+            val body = done.joinToString("\n\n") { it.second.text }
+            val tv = TextView(this).apply {
+                text = (head.toString() + if (body.isNotEmpty()) "\nWritten to the Layers folder.\n\n$body" else "").trimEnd()
+                textSize = 11f
+                typeface = android.graphics.Typeface.MONOSPACE
+                setTextIsSelectable(true)
+                setPadding(24, 16, 24, 16)
+            }
+            val h = android.widget.HorizontalScrollView(this).apply { addView(tv) }
+            AlertDialog.Builder(this)
+                .setTitle("Point layer report")
+                .setView(ScrollView(this).apply { addView(h) })
+                .setPositiveButton("Close", null)
+                .show()
+        }
+    }
+
     // ---- heal layers ----------------------------------------------------------
 
     private fun healLayers() {
@@ -1156,7 +1247,7 @@ class SettingsActivity : AppCompatActivity() {
     private fun confirmFix(issue: LayerHealing.Issue, onDone: (Boolean) -> Unit) {
         AlertDialog.Builder(this)
             .setTitle("Confirm fix")
-            .setMessage("Apply fix: ${issue.code} (${issue.target ?: ""})?")
+            .setMessage(fixQuestion(issue))
             .setPositiveButton("Fix") { _, _ ->
                 ProgressRun.run(this, "Heal layers", "Applying fix: ${issue.code}…", { _ -> applyFix(issue) }) { result ->
                     onDone(result.getOrNull() == true)
@@ -1164,6 +1255,18 @@ class SettingsActivity : AppCompatActivity() {
             }
             .setNegativeButton("Cancel", null)
             .show()
+    }
+
+    private fun fixQuestion(issue: LayerHealing.Issue): String {
+        val stem = issue.target ?: ""
+        return when (issue.fix) {
+            LayerHealing.FixKind.WRITE_CPG -> "Write $stem.cpg (text encoding UTF-8)? No other file is changed."
+            LayerHealing.FixKind.WRITE_PRJ_ASSUMED ->
+                "Write $stem.prj as NAD83 / UTM Zone ${org.shppointcap.app.map.Utm.ASSUMED_ZONE}N?\n\n" +
+                    "The map already draws this layer that way. Only do this if that is where it shows up " +
+                    "correctly; if the layer came with its own .prj, copy that file in instead."
+            else -> "Apply fix: ${issue.code} ($stem)?"
+        }
     }
 
     private fun applyFix(issue: LayerHealing.Issue): Boolean {
@@ -1174,9 +1277,10 @@ class SettingsActivity : AppCompatActivity() {
 
     private fun applyFixNow(issue: LayerHealing.Issue): Boolean {
         return when (issue.fix) {
-            LayerHealing.FixKind.WRITE_SIDECARS -> {
-                val stem = issue.target ?: return false
-                ShpAuxiliaryExporter.writeCrsSidecars(mapAuxStorage(), stem)
+            LayerHealing.FixKind.WRITE_CPG, LayerHealing.FixKind.WRITE_PRJ_ASSUMED -> {
+                // creates the one missing file; a file already there (any case) is left alone
+                val (name, bytes) = LayerHealing.sidecarToWrite(issue, mapDir.listFiles()) ?: return true
+                mapDir.createFile(name, bytes)
             }
             LayerHealing.FixKind.DEDUPE_ROWS -> {
                 try {

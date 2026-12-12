@@ -13,7 +13,8 @@ android {
         targetSdk = 35
         versionCode = 1
         versionName = "0.1.0"
-        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        // plays touch gestures from a computer (two-finger zoom, taps): app/src/androidTest/.../GestureDriver.kt
+        testInstrumentationRunner = "org.shppointcap.app.GestureDriver"
     }
 
     // Two build targets, same code:

@@ -9,7 +9,12 @@ import org.gcap.core.ShpFormat
  */
 object LayerHealing {
 
-    enum class FixKind { WRITE_SIDECARS, DEDUPE_ROWS, NORMALIZE_STEM_CASE }
+    /**
+     * WRITE_CPG writes only the .cpg; WRITE_PRJ_ASSUMED writes only the .prj, and only the UTM zone the app
+     * already assumes for a layer without one ([Utm.ASSUMED_ZONE]), so the file says how it is drawn.
+     * Neither ever replaces a file that is there.
+     */
+    enum class FixKind { WRITE_CPG, WRITE_PRJ_ASSUMED, DEDUPE_ROWS, NORMALIZE_STEM_CASE }
 
     data class Issue(
         val code: String,
@@ -34,6 +39,23 @@ object LayerHealing {
 
     fun stemOf(name: String): String = LayerImport.stemOf(name)
 
+    /**
+     * The one file a sidecar fix creates — (name, bytes) — or null when there is nothing to write:
+     * not a sidecar fix, or a file with that extension is already there for this layer (any case).
+     * The fix only ever creates a missing file; it never replaces one.
+     */
+    fun sidecarToWrite(issue: Issue, folderNames: List<String>): Pair<String, ByteArray>? {
+        val stem = issue.target ?: return null
+        val (ext, text) = when (issue.fix) {
+            FixKind.WRITE_CPG -> "cpg" to org.gcap.core.ShpAuxiliaryExporter.CPG_CONTENT
+            FixKind.WRITE_PRJ_ASSUMED -> "prj" to org.gcap.core.ShpAuxiliaryExporter.PRJ_CONTENT
+            else -> return null
+        }
+        val there = folderNames.any { LayerImport.stemOf(it).equals(stem, true) && it.endsWith(".$ext", true) }
+        if (there) return null
+        return "$stem.$ext" to text.toByteArray(Charsets.US_ASCII)
+    }
+
     fun scan(files: List<FileSet>, projectText: String?): Report {
         val layers = files.map { f ->
             val issues = mutableListOf<Issue>()
@@ -52,12 +74,18 @@ object LayerHealing {
             val present = f.presentSidecars.map { it.lowercase() }.toSet()
             for (ext in listOf("shx", "dbf", "prj", "cpg")) {
                 if (ext !in present) {
-                    val fixable = ext == "prj" || ext == "cpg"
+                    val fix = when (ext) {
+                        "cpg" -> FixKind.WRITE_CPG
+                        "prj" -> FixKind.WRITE_PRJ_ASSUMED
+                        else -> null
+                    }
                     issues += Issue(
                         code = "sidecar-missing-$ext",
-                        message = "Missing .$ext sidecar.",
-                        fixable = fixable,
-                        fix = if (fixable) FixKind.WRITE_SIDECARS else null,
+                        message = if (ext == "prj")
+                            "Missing .prj sidecar: drawn as UTM Zone ${Utm.ASSUMED_ZONE}N (NAD83)."
+                        else "Missing .$ext sidecar.",
+                        fixable = fix != null,
+                        fix = fix,
                         target = stem,
                     )
                 }

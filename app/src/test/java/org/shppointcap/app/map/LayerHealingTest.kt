@@ -2,6 +2,7 @@ package org.shppointcap.app.map
 
 import org.gcap.core.ShpFormat
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -27,7 +28,8 @@ class LayerHealingTest {
         assertTrue(issues.any { it.code == "sidecar-missing-cpg" })
         val prjIssue = issues.first { it.code == "sidecar-missing-prj" }
         assertTrue(prjIssue.fixable)
-        assertEquals(LayerHealing.FixKind.WRITE_SIDECARS, prjIssue.fix)
+        assertEquals(LayerHealing.FixKind.WRITE_PRJ_ASSUMED, prjIssue.fix)
+        assertEquals(LayerHealing.FixKind.WRITE_CPG, issues.first { it.code == "sidecar-missing-cpg" }.fix)
         val shxIssue = issues.first { it.code == "sidecar-missing-shx" }
         assertTrue(!shxIssue.fixable)
     }
@@ -150,5 +152,40 @@ class LayerHealingTest {
         )
         val report = LayerHealing.scan(listOf(fs), null)
         assertTrue(report.layers[0].issues.isEmpty())
+    }
+
+    private fun issueFor(code: String, stem: String = "Roads"): LayerHealing.Issue {
+        val fs = LayerHealing.FileSet("$stem.shp", emptySet(), pointShpBytes(), utm10Prj)
+        return LayerHealing.scan(listOf(fs), null).layers[0].issues.first { it.code == code }
+    }
+
+    // The 2026-12-12 bug: fixing a missing .cpg replaced a good .prj with UTM 10N.
+    @Test
+    fun cpgFixWritesOnlyTheCpg() {
+        val w = LayerHealing.sidecarToWrite(issueFor("sidecar-missing-cpg"), listOf("Roads.shp", "Roads.prj"))!!
+        assertEquals("Roads.cpg", w.first)
+        assertEquals("UTF-8\n", String(w.second, Charsets.US_ASCII))
+    }
+
+    @Test
+    fun prjFixWritesTheAssumedZoneOnlyWhenNoPrj() {
+        val w = LayerHealing.sidecarToWrite(issueFor("sidecar-missing-prj"), listOf("Roads.shp", "Roads.dbf"))!!
+        assertEquals("Roads.prj", w.first)
+        val crs = Utm.classify(String(w.second, Charsets.US_ASCII))
+        assertEquals(Utm.Crs.UTM_METERS, crs.kind)
+        assertEquals(Utm.ASSUMED_ZONE, crs.utmZone)
+    }
+
+    @Test
+    fun sidecarFixNeverReplacesAFileThatIsThere() {
+        // any case: Android storage is case-insensitive, so ROADS.PRJ is the same file as Roads.prj
+        assertNull(LayerHealing.sidecarToWrite(issueFor("sidecar-missing-prj"), listOf("Roads.shp", "ROADS.PRJ")))
+        assertNull(LayerHealing.sidecarToWrite(issueFor("sidecar-missing-cpg"), listOf("roads.shp", "roads.cpg")))
+    }
+
+    @Test
+    fun otherFixesWriteNoSidecar() {
+        val shx = issueFor("sidecar-missing-shx")
+        assertNull(LayerHealing.sidecarToWrite(shx, listOf("Roads.shp")))
     }
 }

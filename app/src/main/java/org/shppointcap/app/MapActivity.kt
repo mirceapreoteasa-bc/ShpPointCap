@@ -30,6 +30,9 @@ import org.shppointcap.app.map.Lambert
 import org.shppointcap.app.map.Mercator
 import org.shppointcap.app.map.Ntv2
 import org.shppointcap.app.map.FileMapDir
+import org.shppointcap.app.map.FixAge
+import org.shppointcap.app.map.GpsAverager
+import org.shppointcap.app.map.TrackJournal
 import org.shppointcap.app.map.GpsQuality
 import org.shppointcap.app.map.GpxExport
 import org.shppointcap.app.map.LayerImport
@@ -453,6 +456,17 @@ class MapActivity : AppCompatActivity() {
         }
         // Panning reloads only after a meaningful move (loadViewport threshold).
         mapView.onPan = { loadViewport(false); updateOverlays() }
+        // Two fingers zoom and pan in every mode. Moving the map while it follows the GPS stops the
+        // following (like a Go-to pin) without turning Pan on, so Add_Point / Select still work.
+        mapView.followingGps = { !mapView.panning && !viewPinned }
+        mapView.onGesturePan = {
+            viewPinned = true
+            Toast.makeText(this, "Map moved - 'Center at your location' follows the GPS again", Toast.LENGTH_SHORT).show()
+        }
+        mapView.onGestureEnd = {
+            if (mapStarted && !mapLoading) loadViewport(true)
+            updateOverlays()
+        }
         mapView.overlayProject = "Project: ${app.activeProject}"
         relayout()
         setContentView(root)
@@ -478,9 +492,12 @@ class MapActivity : AppCompatActivity() {
 
     override fun onDestroy() {
         super.onDestroy()
+        cancelGpsAverage()
         autosaveStop()
         uiHandler.removeCallbacks(overlayTick)
-        if (trackRecording) stopTrack(save = false)
+        // Never throw a recording away here (Android may be closing the screen, not the user): stop the
+        // timer and keep the journal, so the track is offered back at the next Start_MAP.
+        if (trackRecording) suspendTrack()
         val lm = getSystemService(LOCATION_SERVICE) as LocationManager
         locListener?.let { lm.removeUpdates(it) }
         locListener = null
@@ -675,6 +692,7 @@ class MapActivity : AppCompatActivity() {
             override fun onLocationChanged(loc: android.location.Location) {
                 latestLoc = loc
                 onFix(loc)
+                feedGpsAverage(loc)
             }
 
             @Deprecated("Required on API < 29; the platform no longer calls it.")
@@ -719,8 +737,10 @@ class MapActivity : AppCompatActivity() {
                 mapView.centerN = n
                 loadViewport(false)
             }
-            mapView.setGpsMarker(e, n, loc.accuracy.toDouble(), true)
         }
+        // The cross keeps moving while the map is panned or pinned (two-finger moves make that common):
+        // a frozen cross would show you where you were, not where you are.
+        if (mapStarted && ::mapView.isInitialized) mapView.setGpsMarker(e, n, loc.accuracy.toDouble(), true)
         updateOverlays()
     }
 
@@ -735,6 +755,7 @@ class MapActivity : AppCompatActivity() {
         if (!mapStarted) { Toast.makeText(this, "Start_MAP first", Toast.LENGTH_SHORT).show(); return }
         val loc = latestLoc
         if (loc == null) { Toast.makeText(this, "No GPS fix yet", Toast.LENGTH_LONG).show(); return }
+        if (refuseStaleFix("record the MOB point")) return
         if (!GpsQuality.accuracyOk(loc.accuracy, settings.gpsAccuracyThresholdM)) {
             Toast.makeText(this, "GPS accuracy ${loc.accuracy.toInt()} m exceeds threshold ${settings.gpsAccuracyThresholdM.toInt()} m - not recorded", Toast.LENGTH_LONG).show()
             return
@@ -1273,6 +1294,8 @@ class MapActivity : AppCompatActivity() {
         settings = loadSettings()
         invalidateFirstZone()
         mapView.scaleDenominator = settings.defaultScale.coerceIn(settings.zoomMin, settings.zoomMax)
+        mapView.minScale = settings.zoomMin
+        mapView.maxScale = settings.zoomMax
         Toast.makeText(this, "Map started — loading layers…", Toast.LENGTH_SHORT).show()
         layerLoader.execute {
             try {
@@ -1393,6 +1416,7 @@ class MapActivity : AppCompatActivity() {
         loadViewport(force = true, trackInitial = true)
                     applyEditableData(editable)
                     Toast.makeText(this, "Map started", Toast.LENGTH_SHORT).show()
+                    if (!trackRecording) TrackJournal.parse(readJournal())?.let { offerRecoveredTrack(it) }
                 }
             } catch (e: Exception) {
                 android.util.Log.e("Perf", "startMap background task failed", e)
@@ -1416,7 +1440,7 @@ class MapActivity : AppCompatActivity() {
         mapView.editing = false
         mapView.layers.clear()
         mapView.selected = null
-        editing = false; addArm = false; selectArm = false
+        editing = false; addArm = false; selectArm = false; cancelGpsAverage()
         app.editingActive = false
         addedPoints.clear(); deletedIdx.clear(); undoStack.clear(); dirty = false
         mapView.panning = false
@@ -1775,7 +1799,10 @@ class MapActivity : AppCompatActivity() {
         val shxBytes = ShpFormat.buildPointShx(coords)
         val (labelField, labelLen) = labelFieldSpec(shpFileFor(editableName))
         val dbfBytes = ShpFormat.buildDbf(ByteArray(0), pts.map { it.name }, labelField, labelLen)
-        val needsAuxWrite = !prjAlreadyCorrect(editableName, UTM_MARKERS)
+        // Sidecars only for a layer with no .prj at all: a .prj that is there says what the coordinates
+        // just written are (WGS84 POINTS from MOB, zone 9/11, Albers…) and must never be relabelled.
+        // With none, the layer is drawn as UTM zone Utm.ASSUMED_ZONE, which is what writeAuxFiles writes.
+        val needsAuxWrite = !hasPrj(editableName)
         runWrite("Saving edits…", silent = quiet) {
             var ok = writeMapFile("$editableName.shp", shpBytes)
             ok = writeMapFile("$editableName.shx", shxBytes) && ok
@@ -1803,21 +1830,12 @@ class MapActivity : AppCompatActivity() {
         }
     }
 
-    private val UTM_MARKERS = listOf("UTM_Zone_10N", "32610")
-
-    /**
-     * True when [base]'s .prj already exists and names one of [markers].
-     * Rewriting the 4 aux files on every save cost seconds of SAF writes, and
-     * the aux stem is written lowercase while the data files keep their own
-     * case — so the lookup must be case-insensitive or it never matches.
-     */
-    private fun prjAlreadyCorrect(base: String, markers: List<String>): Boolean {
+    /** True when [base] has a .prj beside it (any case: the aux stem may differ in case from the .shp). */
+    private fun hasPrj(base: String): Boolean {
         val stem = base.substringBeforeLast('.')
-        val prj = mapDir.listFiles().firstOrNull {
+        return mapDir.listFiles().any {
             it.substringBeforeLast('.').equals(stem, true) && it.endsWith(".prj", true)
-        } ?: return false
-        val text = mapDir.readFile(prj)?.toString(Charsets.US_ASCII) ?: return false
-        return markers.any { text.contains(it, ignoreCase = true) }
+        }
     }
 
     /** Write through createFile so the first save works when POINTS.* is absent. */
@@ -1830,7 +1848,13 @@ class MapActivity : AppCompatActivity() {
     /** Adapter: aux files (.prj/.cpg/.shp.xml/.apl) land next to the shapefiles. */
     private fun mapAuxStorage(): org.gcap.core.GCapStorage = object : org.gcap.core.GCapStorage {
         override fun listDatNames() = emptyList<String>()
-        override fun readBytes(name: String) = mapDir.readFile(name)
+        // ShpAuxiliaryExporter asks for "GPS_MAP/<name>": look the bare name up in any case, or its
+        // "only if missing" checks never find the file and a good .prj gets replaced
+        override fun readBytes(name: String): ByteArray? {
+            val bare = name.substringAfterLast('/')
+            val real = mapDir.listFiles().firstOrNull { it.equals(bare, true) } ?: return null
+            return mapDir.readFile(real)
+        }
         override fun writeBytes(name: String, bytes: ByteArray) = writeMapFile(name, bytes)
         override fun writeSubFolderBytes(subFolder: String, name: String, bytes: ByteArray) = writeMapFile(name, bytes)
         override fun delete(name: String) {}
@@ -1848,7 +1872,7 @@ class MapActivity : AppCompatActivity() {
     }
 
     private fun stopEditingNow() {
-        editing = false; addArm = false; selectArm = false
+        editing = false; addArm = false; selectArm = false; cancelGpsAverage()
         app.editingActive = false
         mapView.editing = false
         Toast.makeText(this, "Editing stopped", Toast.LENGTH_SHORT).show()
@@ -1864,12 +1888,135 @@ class MapActivity : AppCompatActivity() {
             .show()
     }
 
+    /** Add_Point: first ask where the point goes, then the name dialog (placePoint). */
     private fun armAddPoint() {
         if (!requireLayersReady()) return
         if (!editing) { Toast.makeText(this, "Start Editing first", Toast.LENGTH_SHORT).show(); return }
+        val n = settings.gpsAverageReadings
+        val gpsLabel = if (n <= 1) "At GPS location" else "At GPS location (average of $n readings)"
+        AlertDialog.Builder(this)
+            .setTitle("Add point to $editableName")
+            .setItems(arrayOf(gpsLabel, "Tap the screen to location")) { _, which ->
+                if (which == 0) startGpsAverage() else armTapPoint()
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun armTapPoint() {
         if (refuseWhilePanning("add points")) return
         addArm = true; selectArm = false
         Toast.makeText(this, "Tap the map to place the point", Toast.LENGTH_LONG).show()
+    }
+
+    // ---- Add_Point at GPS location: average N readings -------------------------------------------
+
+    private var gpsAverage: GpsAverager? = null
+    private var gpsAverageDialog: AlertDialog? = null
+    /** Zone the readings are converted to, fixed when collecting starts (coordinates to be written: workingZone()). */
+    private var gpsAverageZone = Utm.ASSUMED_ZONE
+    /** elapsedRealtime of the last satellite reading while collecting (0 = none yet). */
+    private var gpsAverageLastGps = 0L
+    private var gpsAverageStarted = 0L
+    /** Redraws the box every second, so "no satellite reading for 40 s" counts up while the GPS is silent. */
+    private val gpsAverageTick = object : Runnable {
+        override fun run() {
+            if (gpsAverage == null) return
+            updateGpsAverageDialog()
+            uiHandler.postDelayed(this, 1000L)
+        }
+    }
+
+    /**
+     * Collect Settings' "at least … GPS readings" fixes where the user stands, then open the name
+     * dialog at their average. Works in Pan mode too (nothing to tap). The screen stays on meanwhile,
+     * so the phone does not sleep through a long collection.
+     */
+    private fun startGpsAverage() {
+        addArm = false; selectArm = false
+        cancelGpsAverage()
+        gpsAverageZone = workingZone()
+        gpsAverageLastGps = 0L
+        gpsAverageStarted = android.os.SystemClock.elapsedRealtime()
+        val avg = GpsAverager(settings.gpsAverageReadings, settings.gpsAccuracyThresholdM)
+        gpsAverage = avg
+        window.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        val dlg = AlertDialog.Builder(this)
+            .setTitle("Collecting GPS point")
+            .setMessage(gpsAverageText(avg))
+            .setCancelable(false)
+            .setNegativeButton("Cancel") { _, _ -> cancelGpsAverage() }
+            // replaced below so a tap with no readings yet does not close the box
+            .setPositiveButton("Use now", null)
+            .create()
+        dlg.setOnShowListener {
+            dlg.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener { finishGpsAverage(early = true) }
+            updateGpsAverageDialog()
+        }
+        gpsAverageDialog = dlg
+        dlg.show()
+        uiHandler.removeCallbacks(gpsAverageTick)
+        uiHandler.postDelayed(gpsAverageTick, 1000L)
+    }
+
+    private fun gpsAverageText(a: GpsAverager): String {
+        val sb = StringBuilder()
+        sb.append("Stay on the point.\n\n")
+        sb.append("Readings: ${a.count} of ${a.target}\n")
+        val acc = a.lastAccuracyM
+        sb.append("Last accuracy: ").append(if (acc.isNaN()) "waiting for GPS…" else "${"%.1f".format(Locale.ROOT, acc)} m").append('\n')
+        // the GPS can go silent (canopy, indoors): say so instead of looking stuck
+        val since = (android.os.SystemClock.elapsedRealtime() - (if (gpsAverageLastGps > 0) gpsAverageLastGps else gpsAverageStarted)) / 1000
+        if (since >= FixAge.STALE_S) {
+            sb.append(if (gpsAverageLastGps > 0) "No satellite reading for $since s" else "No satellite reading yet ($since s)")
+                .append(": the GPS has lost the signal here. Move into the open, or Use now.\n")
+        }
+        if (a.count >= 2) sb.append("Spread of readings: ${"%.1f".format(Locale.ROOT, a.spreadM())} m\n")
+        if (a.rejected > 0) {
+            sb.append("Not used: ${a.rejected} (accuracy over ${settings.gpsAccuracyThresholdM.toInt()} m or not a satellite fix)\n")
+        }
+        return sb.toString().trimEnd()
+    }
+
+    private fun updateGpsAverageDialog() {
+        val a = gpsAverage ?: return
+        val dlg = gpsAverageDialog ?: return
+        dlg.setMessage(gpsAverageText(a))
+        dlg.getButton(AlertDialog.BUTTON_POSITIVE)?.apply {
+            isEnabled = a.count > 0
+            text = if (a.count > 0) "Use now (${a.count})" else "Use now"
+        }
+    }
+
+    private fun feedGpsAverage(loc: android.location.Location) {
+        val a = gpsAverage ?: return
+        val (e, n) = Utm.wgs84ToUtmZone(loc.latitude, loc.longitude, gpsAverageZone)
+        val acc = if (loc.hasAccuracy()) loc.accuracy.toDouble() else Double.POSITIVE_INFINITY
+        val fromGps = loc.provider == LocationManager.GPS_PROVIDER
+        if (fromGps) gpsAverageLastGps = android.os.SystemClock.elapsedRealtime()
+        a.add(e, n, acc, loc.time, fromGps)
+        updateGpsAverageDialog()
+        if (a.done) finishGpsAverage(early = false)
+    }
+
+    private fun finishGpsAverage(early: Boolean) {
+        val a = gpsAverage ?: return
+        val m = a.mean() ?: return
+        val count = a.count; val spread = a.spreadM()
+        cancelGpsAverage()
+        if (!editing) { Toast.makeText(this, "Editing stopped - point not added", Toast.LENGTH_LONG).show(); return }
+        val note = if (count >= 2) "Average of $count readings, spread ${"%.1f".format(Locale.ROOT, spread)} m"
+        else "1 reading"
+        Toast.makeText(this, if (early) "$note (stopped early)" else note, Toast.LENGTH_LONG).show()
+        placePoint(m[0], m[1])
+    }
+
+    private fun cancelGpsAverage() {
+        gpsAverage = null
+        uiHandler.removeCallbacks(gpsAverageTick)
+        gpsAverageDialog?.let { if (it.isShowing) it.dismiss() }
+        gpsAverageDialog = null
+        window?.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
     }
 
     /**
@@ -1990,6 +2137,24 @@ class MapActivity : AppCompatActivity() {
 
     /** EXIT: flush open edits, then leave the app. */
     private fun exitApp() {
+        if (trackRecording) {
+            AlertDialog.Builder(this)
+                .setTitle("Save track?")
+                .setMessage("A track is being recorded (${trackPts.size} points). Save it before leaving?")
+                .setCancelable(false)
+                .setPositiveButton("Save and exit") { _, _ -> stopTrack(save = true) { exitApp() } }
+                .setNegativeButton("Discard") { _, _ ->
+                    AlertDialog.Builder(this)
+                        .setTitle("Discard the track?")
+                        .setMessage("The ${trackPts.size} points are deleted for good.")
+                        .setPositiveButton("Discard") { _, _ -> stopTrack(save = false); exitApp() }
+                        .setNegativeButton("Keep recording", null)
+                        .show()
+                }
+                .setNeutralButton("Cancel", null)
+                .show()
+            return
+        }
         if (editing && dirty) {
             promptSaveEdits { finishAffinity() }
             return
@@ -2072,8 +2237,19 @@ class MapActivity : AppCompatActivity() {
         if (!mapStarted) { Toast.makeText(this, "Start_MAP first", Toast.LENGTH_SHORT).show(); return }
         if (trackRecording) { Toast.makeText(this, "Already recording a track", Toast.LENGTH_SHORT).show(); return }
         if (latestLoc == null) { Toast.makeText(this, "No GPS fix yet - cannot start the track", Toast.LENGTH_SHORT).show(); return }
+        if (refuseStaleFix("start the track")) return
+        val older = TrackJournal.parse(readJournal())
+        if (older != null && older.fixes.size >= 2) {
+            // never overwrite a track that was not saved
+            offerRecoveredTrack(older, thenStart = true)
+            return
+        }
         trackRecording = true
         trackPts.clear()
+        trackJournalLayer = settings.trackLayer
+        writeJournal(TrackJournal.header(trackJournalLayer), append = false)
+        TrackRecordingService.start(this, trackJournalLayer)
+        askNotificationPermission()
         addTrackFix(force = true)
         val interval = ((settings.trackIntervalSeconds ?: 10).coerceAtLeast(1)) * 1000L
         val tick = object : Runnable {
@@ -2096,6 +2272,7 @@ class MapActivity : AppCompatActivity() {
         val loc = latestLoc ?: return
         if (!GpsQuality.accuracyOk(loc.accuracy, settings.gpsAccuracyThresholdM)) return
         if (!loc.hasAccuracy() && !force) return
+        if (FixAge.isStale(fixAgeS(loc))) return // signal lost: the old position is not where we are now
         val zone = workingZone()
         val (e, n) = Utm.wgs84ToUtmZone(loc.latitude, loc.longitude, zone)
         if (!force && trackPts.isNotEmpty()) {
@@ -2108,9 +2285,16 @@ class MapActivity : AppCompatActivity() {
             }
         }
         trackPts.add(doubleArrayOf(e, n))
+        // on disk at once: a kill or EXIT loses at most this one point
+        writeJournal(TrackJournal.line(System.currentTimeMillis(), loc.latitude, loc.longitude), append = true)
     }
 
-    private fun stopTrack(save: Boolean = true) {
+    /**
+     * [after] runs on the main thread once the track is written (or there was nothing to write), and
+     * not at all if the write could not start. The journal is deleted only after a successful write,
+     * so a failed save is offered again at the next Start_MAP.
+     */
+    private fun stopTrack(save: Boolean = true, after: (() -> Unit)? = null) {
         if (!trackRecording) {
             if (save) Toast.makeText(this, "Not recording a track", Toast.LENGTH_SHORT).show()
             return
@@ -2118,11 +2302,14 @@ class MapActivity : AppCompatActivity() {
         trackRecording = false
         trackTick?.let { uiHandler.removeCallbacks(it) }
         trackTick = null
-        if (!save) { trackPts.clear(); updateOverlays(); return }
+        TrackRecordingService.stop(this)
+        if (!save) { trackPts.clear(); deleteJournal(); updateOverlays(); return }
         if (trackPts.size < 2) {
             Toast.makeText(this, "Track too short (${trackPts.size} point) - nothing saved", Toast.LENGTH_LONG).show()
             trackPts.clear()
+            deleteJournal()
             updateOverlays()
+            after?.invoke()
             return
         }
         // Snapshot on the UI thread (the GPS ticker owns trackPts), then write
@@ -2130,7 +2317,94 @@ class MapActivity : AppCompatActivity() {
         val pts = trackPts.toList()
         trackPts.clear()
         updateOverlays()
-        runWrite("Saving track…") { writeTrack(pts) }
+        if (writeBusy) {
+            // runWrite would refuse it: keep the journal so nothing is lost, and say so
+            Toast.makeText(this, "Still saving - the track is kept and offered again at the next Start_MAP", Toast.LENGTH_LONG).show()
+            return
+        }
+        runWrite("Saving track…", after = after) { writeTrack(pts, trackJournalLayer.ifBlank { settings.trackLayer }) { deleteJournal() } }
+    }
+
+    // ---- track journal: every kept point on disk, so a track survives EXIT, a crash or a kill ------
+
+    private var trackJournalLayer = ""
+    private fun journalFile() = File(filesDir, "track_journal.txt")
+
+    private fun writeJournal(text: String, append: Boolean) {
+        try {
+            if (append) journalFile().appendText(text) else journalFile().writeText(text)
+        } catch (e: Exception) {
+            android.util.Log.w("Track", "journal write failed: ${e.message}")
+        }
+    }
+
+    private fun readJournal(): String? = try { journalFile().takeIf { it.exists() }?.readText() } catch (e: Exception) { null }
+
+    private fun deleteJournal() { try { journalFile().delete() } catch (e: Exception) { } }
+
+    /** The screen is going away while recording: stop the timer, keep the journal for the next start. */
+    private fun suspendTrack() {
+        trackRecording = false
+        trackTick?.let { uiHandler.removeCallbacks(it) }
+        trackTick = null
+        TrackRecordingService.stop(this)
+    }
+
+    /** A recorded track that was never saved (EXIT, crash, killed while locked): offer it back. */
+    private fun offerRecoveredTrack(r: TrackJournal.Recovered, thenStart: Boolean = false) {
+        if (r.fixes.size < 2) { deleteJournal(); if (thenStart) startTrack(); return }
+        val layer = r.layer.ifBlank { settings.trackLayer }
+        val started = r.startMs?.let { SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US).format(Date(it)) } ?: "?"
+        val dlg = AlertDialog.Builder(this)
+            .setTitle("Unsaved track")
+            .setMessage("A track recorded from $started (${r.fixes.size} points, layer $layer) was never saved. Save it now?")
+            .setCancelable(false)
+            .setPositiveButton("Save it") { _, _ ->
+                val zone = workingZone()
+                val pts = r.fixes.map { f -> Utm.wgs84ToUtmZone(f.lat, f.lon, zone).let { doubleArrayOf(it.first, it.second) } }
+                if (writeBusy) {
+                    Toast.makeText(this, "Still saving - the track is kept, try again in a moment", Toast.LENGTH_LONG).show()
+                    return@setPositiveButton
+                }
+                runWrite("Saving track…", after = { if (thenStart) startTrack() }) { writeTrack(pts, layer) { deleteJournal() } }
+            }
+            .setNegativeButton("Discard") { _, _ ->
+                AlertDialog.Builder(this)
+                    .setTitle("Discard the track?")
+                    .setMessage("The ${r.fixes.size} points are deleted for good.")
+                    .setPositiveButton("Discard") { _, _ -> deleteJournal(); if (thenStart) startTrack() }
+                    .setNegativeButton("Keep it", null)
+                    .show()
+            }
+        if (!thenStart) dlg.setNeutralButton("Later", null)
+        else dlg.setNeutralButton("Cancel", null)
+        dlg.show()
+    }
+
+    private val notifyPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
+
+    /** Android 13+ hides the "Recording track" notification without it; recording works either way. */
+    private fun askNotificationPermission() {
+        if (android.os.Build.VERSION.SDK_INT >= 33 &&
+            ContextCompat.checkSelfPermission(this, "android.permission.POST_NOTIFICATIONS") != PackageManager.PERMISSION_GRANTED
+        ) {
+            try { notifyPermission.launch("android.permission.POST_NOTIFICATIONS") } catch (e: Exception) { }
+        }
+    }
+
+    // ---- GPS fix age -------------------------------------------------------------------------------
+
+    private fun fixAgeS(loc: android.location.Location): Long =
+        FixAge.seconds(loc.elapsedRealtimeNanos, android.os.SystemClock.elapsedRealtimeNanos())
+
+    /** True (and says why) when the last fix is too old to record: the signal has been lost meanwhile. */
+    private fun refuseStaleFix(what: String): Boolean {
+        val loc = latestLoc ?: return false
+        val age = fixAgeS(loc)
+        if (!FixAge.isStale(age)) return false
+        Toast.makeText(this, "GPS fix is ${FixAge.label(age).removePrefix("STALE ")} (signal lost?) - cannot $what. " +
+            "Wait until 'GPS fix' shows now.", Toast.LENGTH_LONG).show()
+        return true
     }
 
     /**
@@ -2140,7 +2414,7 @@ class MapActivity : AppCompatActivity() {
      * made "Record track" appear to make the map die. [work] returns the toast
      * text.
      */
-    private fun runWrite(label: String, silent: Boolean = false, work: () -> String) {
+    private fun runWrite(label: String, silent: Boolean = false, after: (() -> Unit)? = null, work: () -> String) {
         if (writeBusy) {
             // Reject rather than interleave: two threads rewriting the same
             // .shp/.dbf would corrupt it. Say clearly that nothing was saved.
@@ -2165,6 +2439,7 @@ class MapActivity : AppCompatActivity() {
                     }
                     updateOverlays()
                 }
+                after?.invoke()
             }
         }.start()
     }
@@ -2173,8 +2448,7 @@ class MapActivity : AppCompatActivity() {
      * Append the recorded path to <trackLayer>.shp (one polyline part) + GPX.
      * Runs on a worker thread via [runWrite]; returns the toast text.
      */
-    private fun writeTrack(pts: List<DoubleArray>): String {
-        val layerName = settings.trackLayer
+    private fun writeTrack(pts: List<DoubleArray>, layerName: String = settings.trackLayer, onSaved: () -> Unit = {}): String {
         val file = shpFileFor(layerName)
         // A track layer created here for the first time is written as WGS 84
         // degrees with a matching .prj, like POINTS. It previously defaulted to
@@ -2211,6 +2485,7 @@ class MapActivity : AppCompatActivity() {
         val stamp = Utm.mobAutoName(System.currentTimeMillis())
         ok = writeMapFile("${layerName}_$stamp.gpx", gpxBytes("${layerName}_$stamp", pts)) && ok
         return if (ok) {
+            onSaved()
             runOnUiThread { refreshLayerFromDisk(layerName) }
             "Track saved: ${pts.size} points → $layerName.shp + ${layerName}_$stamp.gpx" +
                 if (sidecarsOk) "" else " (WARNING: $layerName.prj could not be written)"
@@ -2301,6 +2576,7 @@ class MapActivity : AppCompatActivity() {
             "Mapsheet" to (NtsSheets.mapsheetFor(mapView.centerE, mapView.centerN, zone) ?: "-"),
             "Satellites" to (if (satCount >= 0) "$satCount" else "-"),
             "Precision" to (loc?.let { if (it.hasAccuracy()) "${it.accuracy.toInt()} m" else "-" } ?: "-"),
+            "GPS fix" to (loc?.let { FixAge.label(fixAgeS(it)) } ?: "-"),
             "Date" to SimpleDateFormat("yyyy-MM-dd", Locale.US).format(now),
             "Time" to SimpleDateFormat("HH:mm:ss", Locale.US).format(now),
             "UTM Zone" to zoneLabel(zone, loc),

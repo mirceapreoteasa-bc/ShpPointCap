@@ -295,6 +295,8 @@ object LayerStyle {
         val trackMaxDistanceM: Double = 500.0,
         /** GPS accuracy gate: refuse to record a point when accuracy exceeds this (metres). */
         val gpsAccuracyThresholdM: Double = 10.0,
+        /** Add_Point "At GPS location": average this many GPS readings (each within the accuracy threshold). 1 = one reading. */
+        val gpsAverageReadings: Int = DEFAULT_GPS_AVERAGE_READINGS,
         val zoomMin: Int = 500,
         val zoomMax: Int = 400000,
         val defaultScale: Int = 10000,
@@ -304,6 +306,10 @@ object LayerStyle {
         val mobLayer: String = "POINTS",
         val trackLayer: String = "track",
     )
+
+    const val DEFAULT_GPS_AVERAGE_READINGS = 30
+    /** Upper bound for the readings setting: one hour of 1-second fixes. */
+    const val MAX_GPS_AVERAGE_READINGS = 3600
 
     val FIXED_SCALES = listOf(
         500, 750, 1000, 1500, 2000, 3000, 4000, 5000, 7500, 10000,
@@ -332,6 +338,8 @@ object LayerStyle {
             trackMinDistanceM = if (o.isNull("trackMinDistanceM")) 5.0
             else o.optDouble("trackMinDistanceM", 5.0),
             gpsAccuracyThresholdM = optNum(o, "gpsAccuracyThresholdM") ?: 10.0,
+            gpsAverageReadings = (optInt("gpsAverageReadings") ?: DEFAULT_GPS_AVERAGE_READINGS)
+                .coerceIn(1, MAX_GPS_AVERAGE_READINGS),
             zoomMin = optInt("zoomMin") ?: 500,
             zoomMax = optInt("zoomMax") ?: 400000,
             defaultScale = optInt("defaultScale") ?: 10000,
@@ -349,6 +357,7 @@ object LayerStyle {
         if (s.trackIntervalSeconds != null) put("trackIntervalSeconds", s.trackIntervalSeconds) else put("trackIntervalSeconds", JSONObject.NULL)
         put("trackMinDistanceM", s.trackMinDistanceM)
         put("gpsAccuracyThresholdM", s.gpsAccuracyThresholdM)
+        put("gpsAverageReadings", s.gpsAverageReadings)
         put("zoomMin", s.zoomMin)
         put("zoomMax", s.zoomMax)
         put("defaultScale", s.defaultScale)

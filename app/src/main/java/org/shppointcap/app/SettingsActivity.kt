@@ -866,7 +866,7 @@ class SettingsActivity : AppCompatActivity() {
         Toast.makeText(
             this,
             "Layer $stem created ($kindName, $crsName, $fieldNames). " +
-                "Restart the map (Close_MAP/Start_MAP) to show it.",
+                "Restart the map (Close MAP, then Start MAP) to show it.",
             Toast.LENGTH_LONG,
         ).show()
     }

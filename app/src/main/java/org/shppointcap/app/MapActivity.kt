@@ -142,14 +142,22 @@ class MapActivity : AppCompatActivity() {
     private lateinit var mapView: MapCanvasView
 
     private var mapStarted = false
+        set(v) { field = v; refreshToggleButtons() }
     private var mapDirKey: String? = null
     /** Last raster archive path processed (guards repeat skip toasts). */
     private var loadedRasterPath: String? = null
     private var rasterOomReported = false
     private var grantPromptShown = false
     private var editing = false
+        set(v) { field = v; refreshToggleButtons() }
     private var addArm = false
+    /** Select feature is on (a tool, like ArcMap's / QGIS's): taps and rectangles select until it is turned off. */
     private var selectArm = false
+        set(v) {
+            field = v
+            if (::mapView.isInitialized) mapView.rectSelect = v
+            refreshToggleButtons()
+        }
     private var dirty = false
     private var loadSeq = 0L
     private var lastLoadedE = Double.NEGATIVE_INFINITY
@@ -172,6 +180,7 @@ class MapActivity : AppCompatActivity() {
     /** Centre pinned on a Go to… pick (map stops following the fix until
      *  Center at your location / another Go to / map close). */
     private var viewPinned = false
+        set(v) { field = v; refreshToggleButtons() }
 
     /** Undo stack for edit-buffer changes (Undo last edit). */
     private val undoStack = ArrayDeque<UndoOp>()
@@ -201,10 +210,13 @@ class MapActivity : AppCompatActivity() {
         data class Added(val point: EditPoint) : UndoOp()
         data class DeletedOrig(val index: Int) : UndoOp()
         data class DeletedAdded(val point: EditPoint) : UndoOp()
+        /** Several points deleted at once (a rectangle selection); undone together. */
+        data class Batch(val ops: List<UndoOp>) : UndoOp()
     }
 
     /** Track recording (Record track / Stop recording track). */
     private var trackRecording = false
+        set(v) { field = v; refreshToggleButtons() }
     private val trackPts = mutableListOf<DoubleArray>()
 
     /** True while a shapefile write runs on a worker thread. */
@@ -282,7 +294,9 @@ class MapActivity : AppCompatActivity() {
         (mapView.parent as? ViewGroup)?.removeView(mapView)
         root.orientation = if (landscape) LinearLayout.HORIZONTAL else LinearLayout.VERTICAL
         // Portrait only: in landscape the rows already fill the screen's height beside the map.
-        val scale = if (landscape) 1f else ButtonScale.forModel(android.os.Build.MODEL)
+        // Rows keep the height they had in the 6-row grid; with fewer rows the map gets the room.
+        val scale = if (landscape) 1f
+            else ButtonScale.forModel(android.os.Build.MODEL) * MainButtons.GRID.size / ButtonScale.DESIGN_ROWS
         (gridPanel?.layoutParams as? LinearLayout.LayoutParams)?.let { it.weight = scale; gridPanel?.layoutParams = it }
         root.addView(
             left,
@@ -369,67 +383,45 @@ class MapActivity : AppCompatActivity() {
         // ---- title row: the app name only (the action bar; spec row 1) -------
 
         // ---- function grid: 6 rows x 4 columns (point_collector_ODS.ods) ----
-        // Column-major order from the spec: col 1 Start_MAP..Center at your
-        // location, col 2 Layer settings..Zoom_IN, col 3 Select..Zoom_OUT,
-        // col 4 Start Editing..MOB.
-        val labels = arrayOf(
-            arrayOf("Start_MAP", "Layer settings", "Select feature", "Start Editing"),
-            arrayOf("Close_MAP", "Add layer", "Unselect feature", "Stop Editing"),
-            arrayOf("Settings", "Remove layer", "Add_Point", "Editable layer"),
-            arrayOf("EXIT", "Go to…", "Delete_Point", "Undo last edit"),
-            arrayOf("Pan", "Record track", "Stop recording track", "Save Edits"),
-            arrayOf("Center at your location", "Zoom_IN", "Zoom_OUT", "MOB"),
+        // Each start shares its cell with its stop (Start MAP / Close MAP, Start EDIT / Stop EDIT,
+        // Record track / Stop track recording); the layout is MainButtons.GRID, Pan alone on the
+        // last row.
+        val actions: Map<String, () -> Unit> = mapOf(
+            "start_map" to { if (mapStarted) closeMap() else startMapFlow() },
+            "layer_settings" to { startActivity(Intent(this, LayerSettingsActivity::class.java)) },
+            "select" to { armSelect() },
+            "start_edit" to { if (editing) stopEditing() else startEditing() },
+            "add_layer" to { pickLayer() },
+            "unselect" to { unselect() },
+            "settings" to { startActivity(Intent(this, SettingsActivity::class.java)) },
+            "remove_layer" to { removeLayer() },
+            "add_point" to { armAddPoint() },
+            "exit" to { exitApp() },
+            "go_to" to { goToDialog() },
+            "delete_point" to { deletePoint() },
+            "undo" to { undoLastEdit() },
+            "pan" to { panMode() },
+            "record_track" to { if (trackRecording) stopTrack() else startTrack() },
+            "save_edits" to { saveEdits() },
+            "centre" to { centerAtGps() },
+            "zoom_in" to { zoomIn() },
+            "zoom_out" to { zoomOut() },
+            "mob" to { mob() },
         )
-        val actions: Array<Array<() -> Unit>> = arrayOf(
-            arrayOf(
-                { startMapFlow() },
-                { startActivity(Intent(this, LayerSettingsActivity::class.java)) },
-                { armSelect() },
-                { startEditing() },
-            ),
-            arrayOf(
-                { closeMap() },
-                { pickLayer() },
-                { unselect() },
-                { stopEditing() },
-            ),
-            arrayOf(
-                { startActivity(Intent(this, SettingsActivity::class.java)) },
-                { removeLayer() },
-                { armAddPoint() },
-                { editableLayerDialog() },
-            ),
-            arrayOf(
-                { exitApp() },
-                { goToDialog() },
-                { deletePoint() },
-                { undoLastEdit() },
-            ),
-            arrayOf(
-                { panMode() },
-                { startTrack() },
-                { stopTrack() },
-                { saveEdits() },
-            ),
-            arrayOf(
-                { centerAtGps() },
-                { zoomIn() },
-                { zoomOut() },
-                { mob() },
-            ),
-        )
+        toggleButtons.clear(); toggleDrawn.clear()
         // Buttons take ~30% of the screen, the map the remaining ~66%.
         val grid = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        for (r in labels.indices) {
+        for (ids in MainButtons.GRID) {
             val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-            for (c in 0 until 4) {
-                row.addView(
-                    mapBtn(labels[r][c], actions[r][c]),
-                    // width 0 + weight: columns share the row; height fills the
-                    // row (the row height comes from the grid weight below).
-                    LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f)
-                        .apply { setMargins(2, 1, 2, 1) },
-                )
+            for (id in ids) {
+                // width 0 + weight: columns share the row; height fills the
+                // row (the row height comes from the grid weight below).
+                val cell: android.view.View = if (id == null) android.view.View(this)
+                    else mapBtn(id, actions.getValue(id)).also {
+                        if (id in MainButtons.TOGGLES || id in MainButtons.MODE_BUTTONS) toggleButtons[id] = it
+                    }
+                row.addView(cell, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f)
+                    .apply { setMargins(2, 1, 2, 1) })
             }
             // Rows enlarged to 180% of previous height for easier tapping.
             val rowWeight = 1.8f
@@ -448,6 +440,8 @@ class MapActivity : AppCompatActivity() {
         // ---- canvas ------------------------------------------------------------
         mapView = MapCanvasView(this)
         mapView.showP1P2P3 = false
+        mapView.onSelectedChanged = { refreshToggleButtons() }
+        mapView.onMapRect = { e0, n0, e1, n1 -> if (selectArm) selectInRect(e0, n0, e1, n1) }
         mapView.onMapTap = { e, n ->
             when {
                 addArm -> placePoint(e, n)
@@ -555,7 +549,7 @@ class MapActivity : AppCompatActivity() {
         if (initMapDir() && mapStarted) {
             Toast.makeText(
                 this,
-                "Layers folder changed — Close_MAP then Start_MAP to load it",
+                "Layers folder changed — Close MAP then Start MAP to load it",
                 Toast.LENGTH_LONG,
             ).show()
         }
@@ -585,77 +579,75 @@ class MapActivity : AppCompatActivity() {
         return changed
     }
 
+    /** The buttons that change with state (shared start/stop cells, Center, Pan), by id. */
+    private val toggleButtons = mutableMapOf<String, Button>()
+    /** The state each of [toggleButtons] was last drawn in, so a refresh only redraws what changed. */
+    private val toggleDrawn = mutableMapOf<String, Boolean>()
+
+    /** Whether the thing a shared start/stop cell controls is running, or Center / Pan's mode is on. */
+    private fun toggleOn(id: String): Boolean = when (id) {
+        "start_map" -> mapStarted
+        "start_edit" -> editing
+        "record_track" -> trackRecording
+        "pan" -> mapStarted && ::mapView.isInitialized && mapView.panning
+        "centre" -> mapStarted && ::mapView.isInitialized && !mapView.panning && !viewPinned
+        "select" -> selectArm
+        // Select works on the editable layer only, so anything selected while editing can be deleted
+        "delete_point" -> editing && ::mapView.isInitialized && mapView.selected.isNotEmpty()
+        else -> false
+    }
+
+    /**
+     * Show Close MAP / Stop EDIT / Stop track recording while their activity runs, the start otherwise;
+     * the red dot on Center while the map follows the GPS, the red hand on Pan while Pan mode is on.
+     */
+    private fun refreshToggleButtons() {
+        for ((id, b) in toggleButtons) {
+            val on = toggleOn(id)
+            if (toggleDrawn[id] == on) continue
+            toggleDrawn[id] = on
+            styleMapBtn(b, MainButtons.look(id, on))
+        }
+    }
+
     /**
      * One main-page button.
      *
      * Coloured by what it does, matching Forest Navigator so a crew who knows one app
-     * knows this one: orange for the commands that start and stop work, yellow for
-     * everything else you can do, grey for what is currently unavailable.
+     * knows this one; several are pictures instead of words (MainButtons.look).
      */
-    private fun mapBtn(t: String, onClick: () -> Unit): Button {
-        val d = resources.displayMetrics.density
+    private fun mapBtn(id: String, onClick: () -> Unit): Button {
         // No default button style: it inflates a ripple background and a press-shadow animator for each
-        // of the 24 buttons (about 11 ms apiece on the BV5200 at start), and both are replaced below.
+        // of the buttons (about 11 ms apiece on the BV5200 at start), and both are replaced below.
         val b = Button(this, null, 0, 0).apply {
             gravity = android.view.Gravity.CENTER
             typeface = android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL)
-            text = t
             isAllCaps = false
-            // Text grows as far as it can while staying inside the button (never cut off).
-            // At most two lines, so a long label fits instead of being cut off.
-            maxLines = 2
-            val bigText = t in setOf("Add_Point", "EXIT", "Pan", "Save Edits", "MOB")
-            setAutoSizeTextTypeUniformWithConfiguration(8, if (bigText) 30 else 22, 1, android.util.TypedValue.COMPLEX_UNIT_SP)
             setPadding(2, 2, 2, 2)
             backgroundTintList = null
-            setTextColor(
-                when (t) {
-                    "Add_Point" -> Palette.ADD_POINT_TEXT
-                    "Delete_Point" -> Palette.DELETE_TEXT
-                    "Start_MAP", "Start Editing", "Record track" -> Palette.START_TEXT
-                    "Settings", "Layer settings" -> Palette.SETTINGS_TEXT
-                    "Undo last edit" -> Palette.UNDO_TEXT
-                    else -> Palette.ACTION_TEXT
-                }
-            )
-            background = android.graphics.drawable.GradientDrawable().apply {
-                cornerRadius = (4 * d).toInt().toFloat()
-                val w = (2 * d).toInt().coerceAtLeast(2)
-                when (t) {
-                    "Add_Point" -> {
-                        setColor(Palette.ADD_POINT_FILL); setStroke(w, Palette.ADD_POINT_BORDER)
-                    }
-                    "Delete_Point" -> {
-                        setColor(Palette.DELETE_FILL); setStroke(w, Palette.DELETE_BORDER)
-                    }
-                    "Start_MAP", "Start Editing", "Record track" -> {
-                        setColor(Palette.START_FILL); setStroke(w, Palette.START_BORDER)
-                    }
-                    "Settings", "Layer settings" -> {
-                        setColor(Palette.SETTINGS_FILL); setStroke(w, Palette.SETTINGS_BORDER)
-                    }
-                    "Undo last edit" -> {
-                        setColor(Palette.UNDO_FILL); setStroke(w, Palette.UNDO_BORDER)
-                    }
-                    in COMMAND_BUTTONS -> {
-                        setColor(Palette.COMMAND_FILL); setStroke(w, Palette.COMMAND_BORDER)
-                    }
-                    // Everything else is an action: yellow on black with a red border.
-                    else -> {
-                        setColor(Palette.ACTION_FILL); setStroke(w, Palette.ACTION_BORDER)
-                    }
-                }
-            }
             setOnClickListener { onClick() }
         }
+        val on = toggleOn(id)
+        toggleDrawn[id] = on
+        styleMapBtn(b, MainButtons.look(id, on))
         return b
     }
 
-    /** The commands that start or stop work, and so are shown in orange. */
-    private val COMMAND_BUTTONS = setOf(
-        "Start_MAP", "Close_MAP", "Start Editing", "Stop Editing",
-        "Record track", "Stop recording track", "EXIT", "Save Edits",
-    )
+    private fun styleMapBtn(b: Button, look: MainButtons.Look) {
+        val d = resources.displayMetrics.density
+        b.text = look.label
+        b.contentDescription = look.description
+        // Text grows as far as it can while staying inside the button (never cut off), at most two lines.
+        b.maxLines = 2
+        b.setAutoSizeTextTypeUniformWithConfiguration(8, if (look.bigText) 30 else 22, 1, android.util.TypedValue.COMPLEX_UNIT_SP)
+        b.setTextColor(look.text)
+        val face = android.graphics.drawable.GradientDrawable().apply {
+            cornerRadius = (4 * d).toInt().toFloat()
+            val w = if (look.thinBorder) d.toInt().coerceAtLeast(1) else (2 * d).toInt().coerceAtLeast(2)
+            setColor(look.fill); setStroke(w, look.border)
+        }
+        b.background = look.icon?.let { IconFace(face, getDrawable(it)!!, look.iconFraction) } ?: face
+    }
 
     // ---- GPS -----------------------------------------------------------------
 
@@ -752,7 +744,7 @@ class MapActivity : AppCompatActivity() {
      * unrelated edit session can never clobber it.
      */
     private fun mob() {
-        if (!mapStarted) { Toast.makeText(this, "Start_MAP first", Toast.LENGTH_SHORT).show(); return }
+        if (!mapStarted) { Toast.makeText(this, "Start MAP first", Toast.LENGTH_SHORT).show(); return }
         val loc = latestLoc
         if (loc == null) { Toast.makeText(this, "No GPS fix yet", Toast.LENGTH_LONG).show(); return }
         if (refuseStaleFix("record the MOB point")) return
@@ -764,7 +756,7 @@ class MapActivity : AppCompatActivity() {
         mapView.centerE = e
         mapView.centerN = n
         if (stem(editableName).equals("points", true)) {
-            if (!editing) { Toast.makeText(this, "Start Editing first", Toast.LENGTH_SHORT).show(); return }
+            if (!editing) { Toast.makeText(this, "Start EDIT first", Toast.LENGTH_SHORT).show(); return }
             placePoint(e, n, Utm.mobAutoName(System.currentTimeMillis()))
         } else {
             mobDirect(e, n)
@@ -1244,7 +1236,7 @@ class MapActivity : AppCompatActivity() {
         }
         // Listing the data folder can take seconds on a slow phone: do it on a
         // worker behind the blocking box, then carry on from the main thread.
-        ProgressRun.run(this, "Start_MAP", "Looking for map projects…", { _ ->
+        ProgressRun.run(this, "Start MAP", "Looking for map projects…", { _ ->
             try { app.listProjects() } catch (e: Exception) { emptyList() }
         }) { result ->
             chooseProjectThenStart(result.getOrNull().orEmpty())
@@ -1439,7 +1431,7 @@ class MapActivity : AppCompatActivity() {
         mapView.started = false
         mapView.editing = false
         mapView.layers.clear()
-        mapView.selected = null
+        mapView.selected = emptyList()
         editing = false; addArm = false; selectArm = false; cancelGpsAverage()
         app.editingActive = false
         addedPoints.clear(); deletedIdx.clear(); undoStack.clear(); dirty = false
@@ -1749,13 +1741,30 @@ class MapActivity : AppCompatActivity() {
 
     /** Map started AND layers fully loaded (background build finished). */
     private fun requireLayersReady(): Boolean {
-        if (!mapStarted) { Toast.makeText(this, "Start_MAP first", Toast.LENGTH_SHORT).show(); return false }
+        if (!mapStarted) { Toast.makeText(this, "Start MAP first", Toast.LENGTH_SHORT).show(); return false }
         if (mapLoading) { Toast.makeText(this, "Map still loading layers…", Toast.LENGTH_SHORT).show(); return false }
         return true
     }
 
+    /**
+     * Start EDIT: say which layer will be edited ("Editable layer: xgv_mp.shp") and let the crew KEEP it
+     * or REPLACE it with another loaded point layer, then start editing. This replaced the main page's
+     * Editable layer button (2026-12-13).
+     */
     private fun startEditing() {
         if (!requireLayersReady()) return
+        if (editing) { Toast.makeText(this, "Already editing", Toast.LENGTH_SHORT).show(); return }
+        StyledBuilder(this, navy = setOf("REPLACE"))
+            .setTitle("Start EDIT")
+            .setMessage("Editable layer: $editableName.shp")
+            .setPositiveButton("KEEP") { _, _ -> beginEditing() }
+            .setNegativeButton("REPLACE") { _, _ -> editableLayerDialog { beginEditing() } }
+            .show()
+    }
+
+    private fun beginEditing() {
+        if (!requireLayersReady()) return
+        if (editing) return
         if (mapView.layers.none { it.name.equals(editableName, true) }) {
             val msg = if (shpFileFor(editableName) == null)
                 "$editableName.shp not found in the Layers folder"
@@ -1764,15 +1773,14 @@ class MapActivity : AppCompatActivity() {
             Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
             return
         }
-        if (editing) { Toast.makeText(this, "Already editing", Toast.LENGTH_SHORT).show(); return }
-        editing = true; addArm = false; selectArm = false
+        editing = true; addArm = false
         app.editingActive = true
         mapView.editing = true
         Toast.makeText(this, "Editing $editableName", Toast.LENGTH_SHORT).show()
     }
 
     private fun saveEdits() {
-        if (!editing) { Toast.makeText(this, "Start Editing first", Toast.LENGTH_SHORT).show(); return }
+        if (!editing) { Toast.makeText(this, "Start EDIT first", Toast.LENGTH_SHORT).show(); return }
         commitEdits()
     }
 
@@ -1872,7 +1880,7 @@ class MapActivity : AppCompatActivity() {
     }
 
     private fun stopEditingNow() {
-        editing = false; addArm = false; selectArm = false; cancelGpsAverage()
+        editing = false; addArm = false; cancelGpsAverage()
         app.editingActive = false
         mapView.editing = false
         Toast.makeText(this, "Editing stopped", Toast.LENGTH_SHORT).show()
@@ -1891,7 +1899,7 @@ class MapActivity : AppCompatActivity() {
     /** Add_Point: first ask where the point goes, then the name dialog (placePoint). */
     private fun armAddPoint() {
         if (!requireLayersReady()) return
-        if (!editing) { Toast.makeText(this, "Start Editing first", Toast.LENGTH_SHORT).show(); return }
+        if (!editing) { Toast.makeText(this, "Start EDIT first", Toast.LENGTH_SHORT).show(); return }
         val n = settings.gpsAverageReadings
         val gpsLabel = if (n <= 1) "At GPS location" else "At GPS location (average of $n readings)"
         StyledBuilder(this)
@@ -2065,74 +2073,126 @@ class MapActivity : AppCompatActivity() {
             .show()
     }
 
+    /**
+     * Select feature, made to work like ArcMap's / QGIS's Select Features by rectangle, on the editable
+     * layer only: while it is on, drag one finger across the map to select every editable-layer feature
+     * the rectangle touches, or tap one feature. Each new tap or rectangle replaces the selection; a tap
+     * on nothing clears it. Tapping Select again, Unselect feature, Pan or Add point turns it off.
+     */
     private fun armSelect() {
         if (!requireLayersReady()) return
+        if (selectArm) {
+            selectArm = false
+            Toast.makeText(this, "Select feature off", Toast.LENGTH_SHORT).show()
+            return
+        }
         if (refuseWhilePanning("select features")) return
+        if (editableLayerIndex() < 0) {
+            Toast.makeText(this, "$editableName is not on the map - nothing to select", Toast.LENGTH_LONG).show()
+            return
+        }
         selectArm = true; addArm = false
-        Toast.makeText(this, "Tap the feature to select it", Toast.LENGTH_LONG).show()
+        Toast.makeText(this, "Select in $editableName: drag a rectangle over the features, or tap one", Toast.LENGTH_LONG).show()
     }
 
+    /** Index of the editable layer in mapView.layers, or -1. Select works on this layer only. */
+    private fun editableLayerIndex(): Int = mapView.layers.indexOfFirst { it.name.equals(editableName, true) }
+
     private fun selectAt(e: Double, n: Double): Pair<Int, ShpFormat.Shape>? {
+        val li = editableLayerIndex()
+        val layer = mapView.layers.getOrNull(li) ?: return null
         val (w, h) = mapView.windowMeters()
         val mppxE = w / mapView.width.toDouble()
         val mppxN = h / mapView.height.toDouble()
         var best: Pair<Int, ShpFormat.Shape>? = null
         var bestPx = 28.0
-        for (li in mapView.layers.indices.reversed()) {
-            val layer = mapView.layers[li]
-            if (!layer.visible || li >= mapView.layers.size) continue
-            for (s in layer.shapes) {
-                val de = maxOf(s.xmin - e, 0.0, e - s.xmax)
-                val dn = maxOf(s.ymin - n, 0.0, n - s.ymax)
-                val dpx = kotlin.math.hypot(de / mppxE, dn / mppxN)
-                if (dpx > bestPx) continue
-                for (part in s.parts) for (pt in part) {
-                    val px = kotlin.math.hypot((pt[0] - e) / mppxE, (pt[1] - n) / mppxN)
-                    if (px < bestPx) { bestPx = px; best = li to s }
-                }
+        for (s in layer.shapes) {
+            val de = maxOf(s.xmin - e, 0.0, e - s.xmax)
+            val dn = maxOf(s.ymin - n, 0.0, n - s.ymax)
+            val dpx = kotlin.math.hypot(de / mppxE, dn / mppxN)
+            if (dpx > bestPx) continue
+            for (part in s.parts) for (pt in part) {
+                val px = kotlin.math.hypot((pt[0] - e) / mppxE, (pt[1] - n) / mppxN)
+                if (px < bestPx) { bestPx = px; best = li to s }
             }
+        }
+        // a tap inside an editable polygon selects it too
+        if (best == null && layer.kind == MapCanvasView.MapLayer.Kind.POLYGON) {
+            best = layer.shapes.lastOrNull { org.shppointcap.app.map.RectSelect.insidePolygon(it, e, n) }?.let { li to it }
         }
         return best
     }
 
     private fun selectFeatureAt(e: Double, n: Double) {
-        selectArm = false
         val hit = selectAt(e, n)
         if (hit == null) {
-            Toast.makeText(this, "No feature nearby", Toast.LENGTH_SHORT).show()
+            val had = mapView.selected.isNotEmpty()
+            mapView.selected = emptyList()
+            Toast.makeText(this, if (had) "Nothing here - selection cleared" else "No $editableName feature here", Toast.LENGTH_SHORT).show()
             return
         }
-        mapView.selected = hit
-        mapView.invalidate()
-        Toast.makeText(this, "Selected", Toast.LENGTH_SHORT).show()
+        mapView.selected = listOf(hit)
+        Toast.makeText(this, "1 feature selected in $editableName", Toast.LENGTH_SHORT).show()
     }
 
+    /** Select every editable-layer feature the rectangle touches (RectSelect, as ArcMap and QGIS do). */
+    private fun selectInRect(e0: Double, n0: Double, e1: Double, n1: Double) {
+        val li = editableLayerIndex()
+        val layer = mapView.layers.getOrNull(li)
+        if (layer == null) { Toast.makeText(this, "$editableName is not on the map", Toast.LENGTH_SHORT).show(); return }
+        val polygon = layer.kind == MapCanvasView.MapLayer.Kind.POLYGON
+        val hits = layer.shapes.filter { org.shppointcap.app.map.RectSelect.hits(it, polygon, e0, n0, e1, n1) }.map { li to it }
+        mapView.selected = hits
+        Toast.makeText(this,
+            when (hits.size) {
+                0 -> "No $editableName features in the rectangle"
+                1 -> "1 feature selected in $editableName"
+                else -> "${hits.size} features selected in $editableName"
+            }, Toast.LENGTH_SHORT).show()
+    }
+
+    /** Delete point: delete every selected feature (one Undo brings them all back). Several ask first. */
     private fun deletePoint() {
         val sel = mapView.selected
-        if (sel == null) { Toast.makeText(this, "Select a feature first", Toast.LENGTH_SHORT).show(); return }
-        if (!editing) { Toast.makeText(this, "Start Editing first", Toast.LENGTH_SHORT).show(); return }
-        val (li, s) = sel
-        val layer = mapView.layers.getOrNull(li) ?: return
-        if (!layer.name.equals(editableName, true)) { Toast.makeText(this, "Only $editableName points can be deleted", Toast.LENGTH_LONG).show(); return }
-        val idx = s.recordIndex
-        if (idx < origEditable.size) {
-            deletedIdx.add(idx)
-            undoStack.addLast(UndoOp.DeletedOrig(idx))
-        } else {
+        if (sel.isEmpty()) { Toast.makeText(this, "Select a feature first", Toast.LENGTH_SHORT).show(); return }
+        if (!editing) { Toast.makeText(this, "Start EDIT first", Toast.LENGTH_SHORT).show(); return }
+        val mine = sel.filter { (li, _) -> mapView.layers.getOrNull(li)?.name.equals(editableName, true) }
+        if (mine.isEmpty()) { Toast.makeText(this, "Only $editableName points can be deleted", Toast.LENGTH_LONG).show(); return }
+        if (mine.size == 1) { deleteSelected(mine); return }
+        StyledBuilder(this)
+            .setTitle("Delete points")
+            .setMessage("Delete the ${mine.size} selected points from $editableName? Undo last edit brings them all back.")
+            .setPositiveButton("Delete") { _, _ -> deleteSelected(mine) }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun deleteSelected(sel: List<Pair<Int, ShpFormat.Shape>>) {
+        val ops = ArrayList<UndoOp>()
+        // added points by position, highest first, so removing one does not shift the next
+        val idxs = sel.map { it.second.recordIndex }.distinct()
+        for (idx in idxs.filter { it < origEditable.size }) {
+            if (deletedIdx.add(idx)) ops.add(UndoOp.DeletedOrig(idx))
+        }
+        for (idx in idxs.filter { it >= origEditable.size }.sortedDescending()) {
             val k = idx - origEditable.size
             if (k in addedPoints.indices) {
-                undoStack.addLast(UndoOp.DeletedAdded(addedPoints[k]))
+                ops.add(UndoOp.DeletedAdded(addedPoints[k]))
                 addedPoints.removeAt(k)
             }
         }
+        if (ops.isEmpty()) return
+        undoStack.addLast(if (ops.size == 1) ops[0] else UndoOp.Batch(ops))
         dirty = true
-        mapView.selected = null
+        mapView.selected = emptyList()
         reloadEditableView()
+        if (ops.size > 1) Toast.makeText(this, "${ops.size} points deleted", Toast.LENGTH_SHORT).show()
     }
 
+    /** Unselect feature: clear the selection and turn Select feature off. */
     private fun unselect() {
-        mapView.selected = null
-        mapView.invalidate()
+        mapView.selected = emptyList()
+        selectArm = false
     }
 
     // ---- main-page functions (point_collector_ODS.ods rows 1-6) ------------
@@ -2166,8 +2226,9 @@ class MapActivity : AppCompatActivity() {
 
     /** Pan mode: a finger drag translates the map, north stays up. */
     private fun panMode() {
-        if (!mapStarted) { Toast.makeText(this, "Start_MAP first", Toast.LENGTH_SHORT).show(); return }
+        if (!mapStarted) { Toast.makeText(this, "Start MAP first", Toast.LENGTH_SHORT).show(); return }
         mapView.panning = true
+        selectArm = false
         viewPinned = false
         Toast.makeText(this, "Pan on - drag the map (north stays up)", Toast.LENGTH_LONG).show()
         updateOverlays()
@@ -2175,7 +2236,7 @@ class MapActivity : AppCompatActivity() {
 
     /** Leave pan mode and re-centre the map on the live GPS fix. */
     private fun centerAtGps() {
-        if (!mapStarted) { Toast.makeText(this, "Start_MAP first", Toast.LENGTH_SHORT).show(); return }
+        if (!mapStarted) { Toast.makeText(this, "Start MAP first", Toast.LENGTH_SHORT).show(); return }
         val loc = latestLoc
         if (loc == null) { Toast.makeText(this, "No GPS fix yet", Toast.LENGTH_SHORT).show(); return }
         mapView.panning = false
@@ -2236,7 +2297,7 @@ class MapActivity : AppCompatActivity() {
     // ---- track recording (Record track / Stop recording track) -------------
 
     private fun startTrack() {
-        if (!mapStarted) { Toast.makeText(this, "Start_MAP first", Toast.LENGTH_SHORT).show(); return }
+        if (!mapStarted) { Toast.makeText(this, "Start MAP first", Toast.LENGTH_SHORT).show(); return }
         if (trackRecording) { Toast.makeText(this, "Already recording a track", Toast.LENGTH_SHORT).show(); return }
         if (latestLoc == null) { Toast.makeText(this, "No GPS fix yet - cannot start the track", Toast.LENGTH_SHORT).show(); return }
         if (refuseStaleFix("start the track")) return
@@ -2321,7 +2382,7 @@ class MapActivity : AppCompatActivity() {
         updateOverlays()
         if (writeBusy) {
             // runWrite would refuse it: keep the journal so nothing is lost, and say so
-            Toast.makeText(this, "Still saving - the track is kept and offered again at the next Start_MAP", Toast.LENGTH_LONG).show()
+            Toast.makeText(this, "Still saving - the track is kept and offered again at the next Start MAP", Toast.LENGTH_LONG).show()
             return
         }
         runWrite("Saving track…", after = after) { writeTrack(pts, trackJournalLayer.ifBlank { settings.trackLayer }) { deleteJournal() } }
@@ -2514,8 +2575,8 @@ class MapActivity : AppCompatActivity() {
         loadViewport(true)
     }
 
-    /** Editable layer: switch the Add_Point / Delete_Point target at runtime. */
-    private fun editableLayerDialog() {
+    /** REPLACE (from Start EDIT): pick another point layer as the Add point / Delete point target, then [then]. */
+    private fun editableLayerDialog(then: () -> Unit) {
         if (!requireLayersReady()) return
         if (editing) { Toast.makeText(this, "Stop editing first", Toast.LENGTH_SHORT).show(); return }
         val points = mapView.layers.filter { it.kind == MapCanvasView.MapLayer.Kind.POINT }
@@ -2529,9 +2590,10 @@ class MapActivity : AppCompatActivity() {
                 if (editing) { Toast.makeText(this, "Stop editing first", Toast.LENGTH_LONG).show(); return@setItems }
                 editableName = points[i].name
                 mapView.editableLayerName = editableName
+                mapView.selected = emptyList() // the selection belonged to the old editable layer
                 loadEditable()
                 updateOverlays()
-                Toast.makeText(this, "Editable layer: $editableName", Toast.LENGTH_SHORT).show()
+                then()
             }
             .setNeutralButton("Cancel", null)
             .show()
@@ -2539,20 +2601,25 @@ class MapActivity : AppCompatActivity() {
 
     /** Undo last edit: revert the newest add/delete in the edit buffer. */
     private fun undoLastEdit() {
-        if (!editing) { Toast.makeText(this, "Start Editing first", Toast.LENGTH_SHORT).show(); return }
+        if (!editing) { Toast.makeText(this, "Start EDIT first", Toast.LENGTH_SHORT).show(); return }
         if (undoStack.isEmpty()) { Toast.makeText(this, "Nothing to undo", Toast.LENGTH_SHORT).show(); return }
-        when (val op = undoStack.removeLast()) {
+        applyUndo(undoStack.removeLast())
+        dirty = true
+        mapView.selected = emptyList()
+        reloadEditableView()
+        Toast.makeText(this, "Last edit undone", Toast.LENGTH_SHORT).show()
+    }
+
+    private fun applyUndo(op: UndoOp) {
+        when (op) {
             is UndoOp.Added -> {
                 val k = addedPoints.indexOfFirst { it == op.point }
                 if (k >= 0) addedPoints.removeAt(k)
             }
             is UndoOp.DeletedOrig -> deletedIdx.remove(op.index)
             is UndoOp.DeletedAdded -> addedPoints.add(op.point)
+            is UndoOp.Batch -> op.ops.asReversed().forEach { applyUndo(it) }
         }
-        dirty = true
-        mapView.selected = null
-        reloadEditableView()
-        Toast.makeText(this, "Last edit undone", Toast.LENGTH_SHORT).show()
     }
 
     // ---- map overlays (the 17 texts of point_collector_ODS.ods) ------------

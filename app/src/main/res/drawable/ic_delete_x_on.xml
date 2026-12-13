@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Delete point while a point that can be deleted is selected: a violet X with a thin yellow contour. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp" android:height="24dp"
+    android:viewportWidth="24" android:viewportHeight="24">
+    <path android:strokeColor="#FFFFEB3B" android:strokeWidth="5.6" android:strokeLineCap="round"
+        android:pathData="M4.5,4.5L19.5,19.5M19.5,4.5L4.5,19.5" />
+    <path android:strokeColor="#FF7B1FA2" android:strokeWidth="4.2" android:strokeLineCap="round"
+        android:pathData="M4.5,4.5L19.5,19.5M19.5,4.5L4.5,19.5" />
+</vector>

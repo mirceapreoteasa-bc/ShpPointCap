@@ -23,7 +23,7 @@ class TrackRecordingService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val layer = intent?.getStringExtra(EXTRA_LAYER) ?: "track"
-        val n = notification(this, "Recording track → $layer", "Open the app and press Stop recording track to save it.")
+        val n = notification(this, "Recording track → $layer", "Open the app and press Stop track recording to save it.")
         try {
             if (Build.VERSION.SDK_INT >= 29) {
                 startForeground(NOTIFICATION_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION)

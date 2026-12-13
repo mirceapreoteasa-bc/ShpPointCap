@@ -108,6 +108,12 @@ class MapCanvasView @JvmOverloads constructor(
     private val hlFill = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = 0xFFFFD700.toInt(); style = Paint.Style.FILL
     }
+    private val hlPath = Path()
+    private val rectFill = Paint().apply { color = 0x3300B0FF; style = Paint.Style.FILL }
+    private val rectStroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = 0xFF0050A0.toInt(); style = Paint.Style.STROKE; strokeWidth = 3f
+        pathEffect = android.graphics.DashPathEffect(floatArrayOf(14f, 8f), 0f)
+    }
     private val markerPaint = Paint().apply { color = Color.BLUE }
     private val markerText = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.BLUE }
     private val gpsOvalPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -150,7 +156,25 @@ class MapCanvasView @JvmOverloads constructor(
     private val pMarkers = mutableListOf<Triple<String, Double, Double>>()
     var showP1P2P3: Boolean = true
 
-    var selected: Pair<Int, ShpFormat.Shape>? = null
+    /** Selected features as (layer index, shape), drawn in yellow. Select feature fills it (tap or rectangle). */
+    var selected: List<Pair<Int, ShpFormat.Shape>> = emptyList()
+        set(v) { field = v; invalidate(); onSelectedChanged?.invoke() }
+
+    /** Fired whenever [selected] changes (Delete point shows whether there is something to delete). */
+    var onSelectedChanged: (() -> Unit)? = null
+
+    /**
+     * Select feature is on: a one-finger drag draws a selection rectangle (handed to [onMapRect] when the
+     * finger lifts) instead of doing nothing; a tap still goes to [onMapTap]. Ignored in [panning] mode.
+     */
+    var rectSelect: Boolean = false
+        set(v) { field = v; if (!v) dragRect = null; invalidate() }
+
+    /** The rectangle a Select-feature drag made, as two opposite corners in map units. */
+    var onMapRect: ((e0: Double, n0: Double, e1: Double, n1: Double) -> Unit)? = null
+
+    /** The selection rectangle being dragged, in screen pixels (left, top, right, bottom), or null. */
+    private var dragRect: RectF? = null
 
     /**
      * Map readouts drawn over the canvas (point_collector_ODS.ods rows 7-18).
@@ -428,8 +452,8 @@ class MapCanvasView @JvmOverloads constructor(
         val w = width.toFloat(); val h = height.toFloat()
         canvas.drawRect(0f, 0f, w, h, bgPaint)
         if (!started) {
-            canvas.drawText("  GPS_MAP  (Start_MAP)", 16f, h / 2 - 30f, textPaint)
-            canvas.drawText("  Press Start_MAP to load the layers", 16f, h / 2 + 20f, smallText)
+            canvas.drawText("  GPS_MAP  (Start MAP)", 16f, h / 2 - 30f, textPaint)
+            canvas.drawText("  Press Start MAP to load the layers", 16f, h / 2 + 20f, smallText)
             return
         }
 
@@ -481,15 +505,31 @@ class MapCanvasView @JvmOverloads constructor(
         if (drawStack(canvas, 1, over, mppE)) wantRender = true
         if (wantRender && !gestureActive) requestRender()
 
-        // selected feature highlight
-        selected?.let { (li, s) ->
-            if (li in layers.indices) {
-                for (part in s.parts) for (pt in part) {
+        // selected features: points ringed, lines and polygon edges traced, in yellow
+        for ((li, sh) in selected) {
+            val kind = layers.getOrNull(li)?.kind ?: continue
+            if (kind == MapLayer.Kind.POINT) {
+                for (part in sh.parts) for (pt in part) {
                     worldToScreen(pt[0], pt[1], p1)
                     canvas.drawCircle(p1[0], p1[1], 8f, hlFill)
                     canvas.drawCircle(p1[0], p1[1], 8f, hlStroke)
                 }
+            } else {
+                hlPath.reset()
+                for (part in sh.parts) {
+                    part.forEachIndexed { i, pt ->
+                        worldToScreen(pt[0], pt[1], p1)
+                        if (i == 0) hlPath.moveTo(p1[0], p1[1]) else hlPath.lineTo(p1[0], p1[1])
+                    }
+                    if (kind == MapLayer.Kind.POLYGON) hlPath.close()
+                }
+                canvas.drawPath(hlPath, hlStroke)
             }
+        }
+        // the selection rectangle being dragged
+        dragRect?.let { r ->
+            canvas.drawRect(r, rectFill)
+            canvas.drawRect(r, rectStroke)
         }
 
         // P1/P2/P3 markers
@@ -739,12 +779,22 @@ class MapCanvasView @JvmOverloads constructor(
             }
             MotionEvent.ACTION_POINTER_DOWN -> {
                 multiTouched = true
+                if (dragRect != null) { dragRect = null; invalidate() } // a second finger turns it into a zoom
                 if (event.pointerCount == 2) beginGesture(event)
                 return true
             }
             MotionEvent.ACTION_MOVE -> {
                 if (gesture) { moveGesture(event); return true }
                 if (event.pointerCount >= 2) { beginGesture(event); return true } // 3 fingers -> 2
+                if (!panning && rectSelect && !multiTouched) {
+                    val slop = android.view.ViewConfiguration.get(context).scaledTouchSlop
+                    if (dragRect != null || kotlin.math.hypot(event.x - downX, event.y - downY) > slop) {
+                        dragRect = RectF(minOf(downX, event.x), minOf(downY, event.y),
+                            maxOf(downX, event.x), maxOf(downY, event.y))
+                        invalidate()
+                    }
+                    return true
+                }
                 if (!panning) return true
                 val i = event.findPointerIndex(panPointerId)
                 if (i < 0) { trackPointer(event, 0); return true }
@@ -767,7 +817,16 @@ class MapCanvasView @JvmOverloads constructor(
             }
             MotionEvent.ACTION_UP -> {
                 endGesture()
-                if (!panning && !multiTouched) {
+                val r = dragRect
+                if (r != null) {
+                    dragRect = null
+                    invalidate()
+                    if (!panning && !multiTouched) {
+                        val a = screenToWorld(r.left, r.top)
+                        val b = screenToWorld(r.right, r.bottom)
+                        onMapRect?.invoke(a[0], a[1], b[0], b[1])
+                    }
+                } else if (!panning && !multiTouched) {
                     val slop = android.view.ViewConfiguration.get(context).scaledTouchSlop
                     if (kotlin.math.hypot(event.x - downX, event.y - downY) <= slop) {
                         val w = screenToWorld(event.x, event.y)
@@ -779,6 +838,7 @@ class MapCanvasView @JvmOverloads constructor(
             }
             MotionEvent.ACTION_CANCEL -> {
                 endGesture()
+                if (dragRect != null) { dragRect = null; invalidate() }
                 multiTouched = false
                 panPointerId = MotionEvent.INVALID_POINTER_ID
                 return true

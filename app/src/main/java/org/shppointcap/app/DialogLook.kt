@@ -18,7 +18,7 @@ import androidx.core.view.ViewCompat
  * Every command in a dialog looks like a command button, never plain text.
  *
  *  - STOP : Cancel, Close, Discard, Delete, Replace, Restore. Yellow text on red, blue border.
- *  - GO   : OK, Save, Save it, Create, Fix, Use now. Black text on lime, dark blue border.
+ *  - GO   : OK, Save, Save it, Create, Fix, Use now, KEEP. Black text on lime, dark blue border.
  *  - FILE : Open (a map). Black on yellow, red border.
  *  - NAVY : everything else, and each choice in a list. Yellow on navy, violet border.
  */
@@ -46,7 +46,7 @@ object DialogLook {
         return when {
             l in setOf("cancel", "close", "discard", "not now", "no, discard", "replace", "restore") -> Kind.STOP
             l == "delete" || l.startsWith("delete ") -> Kind.STOP
-            l in setOf("ok", "save", "yes, save", "save it", "save and exit", "create", "fix", "done") -> Kind.GO
+            l in setOf("ok", "save", "yes, save", "save it", "save and exit", "create", "fix", "done", "keep") -> Kind.GO
             l.startsWith("use now") -> Kind.GO
             l == "open" -> Kind.FILE
             else -> Kind.NAVY

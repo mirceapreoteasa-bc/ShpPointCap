@@ -26,4 +26,7 @@ object ButtonScale {
     }
 
     const val TITLE_WEIGHT = 0.245f
+
+    /** Rows the button heights were tuned for; a grid with fewer rows keeps the row height and the map grows. */
+    const val DESIGN_ROWS = 6f
 }

@@ -152,7 +152,7 @@ object GpsSignalDialog {
         lm.registerGnssStatusCallback(status)
         lm.requestLocationUpdates(LocationManager.GPS_PROVIDER, 1000L, 0f, listener)
 
-        AlertDialog.Builder(activity)
+        StyledBuilder(activity)
             .setTitle("GPS signal")
             .setView(scroll)
             .setPositiveButton("Close", null)

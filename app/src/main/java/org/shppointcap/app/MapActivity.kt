@@ -241,7 +241,7 @@ class MapActivity : AppCompatActivity() {
         val summary = app?.consumeCrash() ?: return
         val where = app?.crashFile()?.absolutePath ?: "unavailable"
         Handler(Looper.getMainLooper()).postDelayed({
-            AlertDialog.Builder(this)
+            StyledBuilder(this)
                 .setTitle("The app closed unexpectedly")
                 .setMessage("$summary\n\nFull log:\n$where")
                 .setPositiveButton("OK", null)
@@ -324,7 +324,7 @@ class MapActivity : AppCompatActivity() {
         showCrashIfAny()
         if (!grantPromptShown && app.safTreeUri != null && !app.isGrantValid()) {
             grantPromptShown = true
-            AlertDialog.Builder(this)
+            StyledBuilder(this)
                 .setTitle("Data folder permission lost")
                 .setMessage("The saved data folder permission is no longer available. Re-pick the folder in Settings, or use internal storage.")
                 .setPositiveButton("Open Settings") { _, _ ->
@@ -778,7 +778,7 @@ class MapActivity : AppCompatActivity() {
             textSize = 12f
             setSelectAllOnFocus(true)
         }
-        AlertDialog.Builder(this)
+        StyledBuilder(this)
             .setTitle("MOB point")
             .setMessage("Name stored in POINTS.shp (Name, up to 15 chars)")
             .setView(input)
@@ -1268,7 +1268,7 @@ class MapActivity : AppCompatActivity() {
             val n = app.backupIndexOf(name)
             if (n == null) name else "$name  (backup $n - open to restore)"
         }.toTypedArray()
-        AlertDialog.Builder(this)
+        StyledBuilder(this)
             .setTitle("Open map")
             .setSingleChoiceItems(labels, picked) { _, which -> picked = which }
             .setPositiveButton("Open") { dialog, _ ->
@@ -1879,7 +1879,7 @@ class MapActivity : AppCompatActivity() {
     }
 
     private fun promptSaveEdits(after: () -> Unit) {
-        AlertDialog.Builder(this)
+        StyledBuilder(this)
             .setTitle("Save edits?")
             .setMessage("Stop editing the $editableName shapefile? Save the last edits, discard them, or cancel.")
             .setPositiveButton("Yes, save") { _, _ -> commitEdits(); stopEditingNow(); after() }
@@ -1894,7 +1894,7 @@ class MapActivity : AppCompatActivity() {
         if (!editing) { Toast.makeText(this, "Start Editing first", Toast.LENGTH_SHORT).show(); return }
         val n = settings.gpsAverageReadings
         val gpsLabel = if (n <= 1) "At GPS location" else "At GPS location (average of $n readings)"
-        AlertDialog.Builder(this)
+        StyledBuilder(this)
             .setTitle("Add point to $editableName")
             .setItems(arrayOf(gpsLabel, "Tap the screen to location")) { _, which ->
                 if (which == 0) startGpsAverage() else armTapPoint()
@@ -1941,7 +1941,7 @@ class MapActivity : AppCompatActivity() {
         val avg = GpsAverager(settings.gpsAverageReadings, settings.gpsAccuracyThresholdM)
         gpsAverage = avg
         window.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        val dlg = AlertDialog.Builder(this)
+        val dlg = StyledBuilder(this)
             .setTitle("Collecting GPS point")
             .setMessage(gpsAverageText(avg))
             .setCancelable(false)
@@ -1950,6 +1950,7 @@ class MapActivity : AppCompatActivity() {
             .setPositiveButton("Use now", null)
             .create()
         dlg.setOnShowListener {
+            DialogLook.styleButtons(dlg)
             dlg.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener { finishGpsAverage(early = true) }
             updateGpsAverageDialog()
         }
@@ -1984,6 +1985,7 @@ class MapActivity : AppCompatActivity() {
         dlg.setMessage(gpsAverageText(a))
         dlg.getButton(AlertDialog.BUTTON_POSITIVE)?.apply {
             isEnabled = a.count > 0
+            alpha = if (a.count > 0) 1f else 0.45f   // the button look does not grey out by itself
             text = if (a.count > 0) "Use now (${a.count})" else "Use now"
         }
     }
@@ -2046,7 +2048,7 @@ class MapActivity : AppCompatActivity() {
             textSize = 12f
             setSelectAllOnFocus(true)
         }
-        AlertDialog.Builder(this)
+        StyledBuilder(this)
             .setTitle("Add point")
             .setMessage("Name stored in $editableName.dbf ($fieldName)")
             .setView(input)
@@ -2138,13 +2140,13 @@ class MapActivity : AppCompatActivity() {
     /** EXIT: flush open edits, then leave the app. */
     private fun exitApp() {
         if (trackRecording) {
-            AlertDialog.Builder(this)
+            StyledBuilder(this)
                 .setTitle("Save track?")
                 .setMessage("A track is being recorded (${trackPts.size} points). Save it before leaving?")
                 .setCancelable(false)
                 .setPositiveButton("Save and exit") { _, _ -> stopTrack(save = true) { exitApp() } }
                 .setNegativeButton("Discard") { _, _ ->
-                    AlertDialog.Builder(this)
+                    StyledBuilder(this)
                         .setTitle("Discard the track?")
                         .setMessage("The ${trackPts.size} points are deleted for good.")
                         .setPositiveButton("Discard") { _, _ -> stopTrack(save = false); exitApp() }
@@ -2211,7 +2213,7 @@ class MapActivity : AppCompatActivity() {
             val l = labels.getOrNull(i)?.trim().orEmpty()
             if (l.isEmpty()) "${settings.goToColumn} #${i + 1}" else l
         }.toTypedArray()
-        AlertDialog.Builder(this)
+        StyledBuilder(this)
             .setTitle("Go to… (${settings.goToLayer}.${settings.goToColumn})")
             .setItems(items) { _, i ->
                 val c = shapes[i].parts.firstOrNull()?.firstOrNull() ?: return@setItems
@@ -2355,7 +2357,7 @@ class MapActivity : AppCompatActivity() {
         if (r.fixes.size < 2) { deleteJournal(); if (thenStart) startTrack(); return }
         val layer = r.layer.ifBlank { settings.trackLayer }
         val started = r.startMs?.let { SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US).format(Date(it)) } ?: "?"
-        val dlg = AlertDialog.Builder(this)
+        val dlg = StyledBuilder(this)
             .setTitle("Unsaved track")
             .setMessage("A track recorded from $started (${r.fixes.size} points, layer $layer) was never saved. Save it now?")
             .setCancelable(false)
@@ -2369,7 +2371,7 @@ class MapActivity : AppCompatActivity() {
                 runWrite("Saving track…", after = { if (thenStart) startTrack() }) { writeTrack(pts, layer) { deleteJournal() } }
             }
             .setNegativeButton("Discard") { _, _ ->
-                AlertDialog.Builder(this)
+                StyledBuilder(this)
                     .setTitle("Discard the track?")
                     .setMessage("The ${r.fixes.size} points are deleted for good.")
                     .setPositiveButton("Discard") { _, _ -> deleteJournal(); if (thenStart) startTrack() }
@@ -2521,7 +2523,7 @@ class MapActivity : AppCompatActivity() {
         val items = points.map {
             it.name + if (it.name.equals(editableName, true)) "  (current)" else ""
         }.toTypedArray()
-        AlertDialog.Builder(this)
+        StyledBuilder(this)
             .setTitle("Editable layer")
             .setItems(items) { _, i ->
                 if (editing) { Toast.makeText(this, "Stop editing first", Toast.LENGTH_LONG).show(); return@setItems }
@@ -2620,12 +2622,13 @@ class MapActivity : AppCompatActivity() {
             .filter { !it.name.equals(editableName, true) && it.visible }
             .map { it.name }.toTypedArray()
         if (names.isEmpty()) { Toast.makeText(this, "No removable layers", Toast.LENGTH_SHORT).show(); return }
-        AlertDialog.Builder(this)
+        StyledBuilder(this)
             .setTitle("Remove layer")
             .setItems(names) { _, i ->
                 if (editing) { Toast.makeText(this, "Stop editing first", Toast.LENGTH_LONG).show(); return@setItems }
                 hideLayer(names[i])
             }
+            .setNegativeButton("Cancel", null)
             .show()
     }
 
@@ -2744,7 +2747,7 @@ class MapActivity : AppCompatActivity() {
                     if (mapStarted) showExistingOnMap(name) { importNext(picked, rest) }
                     else importNext(picked, rest)
                 }
-                Clash.DIFFERENT -> AlertDialog.Builder(this)
+                Clash.DIFFERENT -> StyledBuilder(this, navy = setOf("Cancel"))
                     .setTitle("Add layer")
                     .setMessage("$name is already in the Layers folder. Replace it with the picked file?")
                     .setPositiveButton("Replace") { _, _ -> copyLayer(shp, picked) { importNext(picked, rest) } }

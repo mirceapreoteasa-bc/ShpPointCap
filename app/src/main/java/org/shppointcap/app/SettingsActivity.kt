@@ -210,9 +210,9 @@ class SettingsActivity : AppCompatActivity() {
             textSize = 22f
         })
         val bar = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        bar.addView(commandButton("Save").apply { setOnClickListener { saveAndClose() } },
+        bar.addView(commandButton("Save").apply { DialogLook.style(this, DialogLook.Kind.GO); setOnClickListener { saveAndClose() } },
             LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        bar.addView(actionButton("Cancel").apply { setOnClickListener { finish() } },
+        bar.addView(actionButton("Cancel").apply { DialogLook.style(this, DialogLook.Kind.STOP); setOnClickListener { finish() } },
             LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         root.addView(bar)
 
@@ -574,7 +574,7 @@ class SettingsActivity : AppCompatActivity() {
         })
         box.addView(actionButton("Restore default settings").apply {
             setOnClickListener {
-                androidx.appcompat.app.AlertDialog.Builder(this@SettingsActivity)
+                StyledBuilder(this@SettingsActivity, navy = setOf("Cancel"))
                     .setTitle("Restore defaults?")
                     .setMessage("Overwrite ${app.activeProject} with the shipped default settings? Layer list is kept.")
                     .setPositiveButton("Restore") { _, _ ->
@@ -780,7 +780,7 @@ class SettingsActivity : AppCompatActivity() {
         box.addView(f1Input)
         box.addView(lbl("Field 2 (text, 15 chars)"))
         box.addView(f2Input)
-        AlertDialog.Builder(this)
+        StyledBuilder(this)
             .setTitle("Create new layer")
             .setView(box)
             .setPositiveButton("Create") { _, _ ->
@@ -962,7 +962,7 @@ class SettingsActivity : AppCompatActivity() {
         }
         val tv = TextView(this).apply { text = sb.toString(); setPadding(16, 16, 16, 16) }
         val sv = ScrollView(this).apply { addView(tv) }
-        AlertDialog.Builder(this)
+        StyledBuilder(this)
             .setTitle("Verification report")
             .setView(sv)
             .setPositiveButton("OK", null)
@@ -1077,7 +1077,7 @@ class SettingsActivity : AppCompatActivity() {
             setTextIsSelectable(true)
         }
         scroll.addView(text)
-        AlertDialog.Builder(this)
+        StyledBuilder(this)
             .setTitle("Layers compatibility")
             .setView(scroll)
             .setPositiveButton("OK", null)
@@ -1132,7 +1132,7 @@ class SettingsActivity : AppCompatActivity() {
                 setPadding(24, 16, 24, 16)
             }
             val h = android.widget.HorizontalScrollView(this).apply { addView(tv) }
-            AlertDialog.Builder(this)
+            StyledBuilder(this)
                 .setTitle("Point layer report")
                 .setView(ScrollView(this).apply { addView(h) })
                 .setPositiveButton("Close", null)
@@ -1192,7 +1192,7 @@ class SettingsActivity : AppCompatActivity() {
                 val tv = TextView(this).apply { text = "• ${iss.message} (${iss.code})"; textSize = 12f; layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f) }
                 row.addView(tv)
                 if (iss.fixable && iss.fix != null) {
-                    val fixBtn = Button(this).apply { text = "Fix"; textSize = 11f }
+                    val fixBtn = Button(this).apply { text = "Fix"; textSize = 13f; DialogLook.style(this, DialogLook.Kind.GO) }
                     fixBtn.setOnClickListener {
                         confirmFix(iss) { ok ->
                             if (ok) {
@@ -1216,7 +1216,7 @@ class SettingsActivity : AppCompatActivity() {
             val tv = TextView(this).apply { text = "• ${iss.message} (${iss.code})"; textSize = 12f; layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f) }
             row.addView(tv)
             if (iss.fixable && iss.fix != null) {
-                val fixBtn = Button(this).apply { text = "Fix"; textSize = 11f }
+                val fixBtn = Button(this).apply { text = "Fix"; textSize = 13f; DialogLook.style(this, DialogLook.Kind.GO) }
                 fixBtn.setOnClickListener {
                     confirmFix(iss) { ok ->
                         if (ok) {
@@ -1237,7 +1237,7 @@ class SettingsActivity : AppCompatActivity() {
             container.addView(TextView(this).apply { text = "No issues found."; textSize = 13f })
         }
         scroll.addView(container)
-        healDialog = AlertDialog.Builder(this)
+        healDialog = StyledBuilder(this)
             .setTitle("Heal layers")
             .setView(scroll)
             .setPositiveButton("Close", null)
@@ -1245,7 +1245,7 @@ class SettingsActivity : AppCompatActivity() {
     }
 
     private fun confirmFix(issue: LayerHealing.Issue, onDone: (Boolean) -> Unit) {
-        AlertDialog.Builder(this)
+        StyledBuilder(this)
             .setTitle("Confirm fix")
             .setMessage(fixQuestion(issue))
             .setPositiveButton("Fix") { _, _ ->

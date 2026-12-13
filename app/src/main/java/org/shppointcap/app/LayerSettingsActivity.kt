@@ -79,9 +79,9 @@ class LayerSettingsActivity : AppCompatActivity() {
             textSize = 22f
         })
         val bar = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        bar.addView(commandButton("Save").apply { setOnClickListener { saveAndClose() } },
+        bar.addView(commandButton("Save").apply { DialogLook.style(this, DialogLook.Kind.GO); setOnClickListener { saveAndClose() } },
             LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        bar.addView(actionButton("Cancel").apply { setOnClickListener { finish() } },
+        bar.addView(actionButton("Cancel").apply { DialogLook.style(this, DialogLook.Kind.STOP); setOnClickListener { finish() } },
             LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         root.addView(bar)
 
@@ -322,16 +322,18 @@ class LayerSettingsActivity : AppCompatActivity() {
         line1.addView(edBox)
         val upBtn = Button(this).apply {
             text = "Up"
-            isAllCaps = false
+            DialogLook.style(this, DialogLook.Kind.NAVY)
             setOnClickListener { move(idx, -1) }
         }
-        line1.addView(upBtn)
+        line1.addView(upBtn, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+            .apply { marginStart = (6 * resources.displayMetrics.density).toInt() })
         val downBtn = Button(this).apply {
             text = "Down"
-            isAllCaps = false
+            DialogLook.style(this, DialogLook.Kind.NAVY)
             setOnClickListener { move(idx, 1) }
         }
-        line1.addView(downBtn)
+        line1.addView(downBtn, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+            .apply { marginStart = (6 * resources.displayMetrics.density).toInt() })
         box.addView(line1)
 
         val line2 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
@@ -355,10 +357,12 @@ class LayerSettingsActivity : AppCompatActivity() {
         if (row.kind == MapCanvasView.MapLayer.Kind.POLYGON) {
             val borderBtn = Button(this).apply {
                 text = if (row.borderOnly) "Border only ✓" else "Border only"
-                isAllCaps = false
+                // on/off switch: lime when on, navy when off
+                DialogLook.style(this, if (row.borderOnly) DialogLook.Kind.GO else DialogLook.Kind.NAVY)
                 setOnClickListener {
                     row.borderOnly = !row.borderOnly
                     text = if (row.borderOnly) "Border only ✓" else "Border only"
+                    DialogLook.style(this, if (row.borderOnly) DialogLook.Kind.GO else DialogLook.Kind.NAVY)
                     if (row.borderOnly) row.symbol = "no fill"
                 }
             }
